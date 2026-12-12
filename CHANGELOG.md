@@ -4,6 +4,16 @@ English | [Русский](CHANGELOG.ru.md)
 
 All notable changes to MalCrypt are documented here; the order is reverse-chronological, and the version date is the date of the release commit in git.
 
+## [1.1.1] — 2026-12-13
+
+Interface polish round driven by first-run feedback; the crypto and the container format are untouched.
+
+- All platforms: **Themed scrollbars.** Scrollbars follow the terminal palette now (dark track, neon-cyan thumb on hover) instead of the white OS default.
+- All platforms: **Live VM panel shows activity, not the raw core dump.** The widget keeps a running console: core load report, one green line per VM run (cycles, keystream bytes, A/C/D registers, last op) and 10 % progress milestones. The full core code remains available behind the "Show Malbolge core code" modal.
+- All platforms: **Show-password (eye) button added to the Files tab** — it was text-tab only.
+- All platforms: **Honest slow-start messaging.** The boot screen explains that the first launch may take 10–15 s and that a transient "not responding" window is normal; the bridge wait window grew from 10 s to 30 s, so the retry/error screen can no longer appear during a slow but healthy start.
+- All platforms: **i18n module.** Every UI string moved to a dedicated `ui/i18n.js` table (English primary, Russian secondary); the boot screen is fully localized too. Auto-pick unchanged: an OS language starting with "ru" selects Russian, anything else selects English; a manual choice is remembered.
+
 ## [1.1.0] — 2026-12-12
 
 The "it actually works" release: fixes the frozen interface of 1.0.0, hardens the runtime, and adds language switching, progress reporting and cancellation.
