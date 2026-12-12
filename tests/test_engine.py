@@ -44,11 +44,12 @@ def test_wrong_password_detected(engine):
 
 
 def test_container_structure_and_random_salt(engine):
+    from malcrypt.cipher_engine import VERSION
     data = b"payload"
     box1 = engine.encrypt_bytes(data, "pw")
     box2 = engine.encrypt_bytes(data, "pw")
     assert box1[:4] == MAGIC
-    assert box1[4] == 1
+    assert box1[4] == VERSION                  # current container version
     assert box1[6:22] != box2[6:22]            # random salt
     assert box1[26:] != box2[26:]              # different ciphertext
 
@@ -91,3 +92,111 @@ def test_core_source_available(engine):
     src = engine.core_source
     assert len(src) > 500
     assert all(33 <= ord(c) <= 126 or c == "\n" for c in src)
+
+
+# ------------------------------------------------- 1.1.0 additions
+
+def test_v1_container_still_decryptable(engine):
+    """Containers written by 1.0.0 (sha256 seed, ver=1) must keep working."""
+    import hashlib
+    import struct
+    from malcrypt.cipher_engine import MAGIC
+    pw, data = "old-key", "legacy payload с кириллицей".encode("utf-8")
+    salt = bytes(range(16))
+    kdf = hashlib.sha256(pw.encode("utf-8")).digest()
+    ks = engine.keystream(salt, kdf, 0, len(data) or 1)[:len(data)]
+    body = bytes(a ^ b for a, b in zip(data, ks))
+    import binascii
+    box = (MAGIC + struct.pack("<BB", 1, 0) + salt
+           + struct.pack("<I", binascii.crc32(data) & 0xFFFFFFFF) + body)
+    assert engine.decrypt_bytes(box, pw) == data
+
+
+def test_unicode_passwords(engine):
+    for pw in ("пароль", "ключ🔑phrase", "密码", "p@$$w0rd !#"):
+        ct = engine.encrypt_text("secret текст 🚀", pw)
+        assert engine.decrypt_text(ct, pw) == "secret текст 🚀"
+
+
+def test_cyrillic_multibyte_boundaries(engine):
+    """UTF-8 multibyte chars spanning 512-byte block edges must survive."""
+    s = "ж" * 600                                   # 1200 bytes, 3 blocks
+    ct = engine.encrypt_text(s, "pw")
+    assert engine.decrypt_text(ct, "pw") == s
+
+
+def test_progress_callback(engine):
+    seen = []
+    # 3 blocks of data + the 6-byte v2 framing prefix -> 4 blocks total
+    ct = engine.encrypt_text("x" * (BLOCK * 3), "pw",
+                             on_progress=lambda d, n: seen.append((d, n)))
+    assert seen[-1] == (4, 4)
+    assert engine.decrypt_text(ct, "pw") == "x" * (BLOCK * 3)
+
+
+def test_cancel(engine):
+    import threading
+    ev = threading.Event()
+    ev.set()
+    with pytest.raises(CipherError):
+        engine.keystream(bytes(range(16)), bytes(range(32)), 0, BLOCK, None, ev)
+
+
+def test_vm_watchdog_stops_runaway(engine, monkeypatch):
+    import malcrypt.cipher_engine as ce
+    monkeypatch.setattr(ce, "MAX_STEPS", 64)
+    with pytest.raises(CipherError, match="watchdog"):
+        engine.keystream(bytes(range(16)), bytes(range(32)), 0, BLOCK)
+
+
+def test_embedded_core_matches_file():
+    """The frozen-build fallback must never drift from cipher_core.mal."""
+    from malcrypt.cipher_engine import _CORE_PATH, _load_core
+    from malcrypt.data.cipher_core_embedded import CORE
+    assert _CORE_PATH.read_text(encoding="utf-8") == CORE
+    assert _load_core() == CORE
+
+
+def test_parallel_path_matches_sequential(engine):
+    """Pool-produced keystream bytes are identical to in-process runs."""
+    from malcrypt.cipher_engine import _pool_init, _pool_run
+    salt, kdf = bytes(range(16)), bytes(range(32))
+    _pool_init(engine.core_source)
+    for ctr in range(3):
+        ks_pool, stats = _pool_run((salt, kdf, ctr))
+        assert ks_pool == engine.keystream(salt, kdf, ctr, BLOCK)
+        assert stats["steps"] > 0
+
+
+def test_multiblock_pool_roundtrip(engine, monkeypatch):
+    """>=4 blocks exercise the process pool; decrypt must still be exact."""
+    data = bytes((i * 7 + 13) % 256 for i in range(BLOCK * 5 + 9))
+    box = engine.encrypt_bytes(data, "pool-pw")
+    monkeypatch.setattr(engine, "_mp_ok", False)   # force sequential decrypt
+    assert engine.decrypt_bytes(box, "pool-pw") == data
+
+
+def test_wrong_password_short_messages(engine):
+    """Short texts must NEVER decrypt under a wrong password (v2 framing).
+
+    Regression: v1 XORed plaintexts against the *first* VM output bytes,
+    which barely depend on the key - some wrong-password attempts on short
+    texts silently succeeded.  v2 uses the tail of the 512-byte output
+    plus a plaintext prefix plus crc32.
+    """
+    import os
+    for i in range(25):
+        msg = os.urandom(1 + i % 12).hex()[:1 + i % 10]
+        box = engine.encrypt_text(msg, f"pw{i}")
+        for bad in ("wrong", "", "PW" + str(i)):
+            with pytest.raises(CipherError):
+                engine.decrypt_text(box, bad)
+
+
+def test_v2_framing_prefix(engine):
+    """v2 plaintexts are framed; decrypt strips the prefix transparently."""
+    from malcrypt.cipher_engine import PREFIX
+    box = engine.encrypt_bytes(b"tiny", "pw")
+    assert box[4] == 2
+    assert engine.decrypt_bytes(box, "pw") == b"tiny"
+    assert PREFIX != b"" and len(PREFIX) == 6

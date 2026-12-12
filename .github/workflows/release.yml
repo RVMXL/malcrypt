@@ -14,15 +14,15 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact: malcrypt-1.0.0-win64.exe
+            artifact: malcrypt-1.1.0-win64.exe
             sep: ';'
             py: '3.12'
           - os: ubuntu-latest
-            artifact: malcrypt-1.0.0-linux64
+            artifact: malcrypt-1.1.0-linux64
             sep: ':'
             py: '3.12'
           - os: macos-latest
-            artifact: malcrypt-1.0.0-macos
+            artifact: malcrypt-1.1.0-macos
             sep: ':'
             py: '3.12'
     steps:
@@ -41,6 +41,13 @@ jobs:
           --add-data "ui${{ matrix.sep }}ui"
           --collect-all webview
           main.py
+      - name: Smoke-test binary (selftest)
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./dist/malcrypt.exe --selftest
+          else
+            ./dist/malcrypt --selftest
+          fi
       - name: Rename artifact (unix)
         if: runner.os != 'Windows'
         run: cp dist/malcrypt dist/${{ matrix.artifact }} && chmod +x dist/${{ matrix.artifact }}
@@ -64,25 +71,27 @@ jobs:
       - name: Flatten artifacts
         run: |
           mkdir -p rel
-          find dist -type f -name 'malcrypt-1.0.0-*' -exec cp {} rel/ \;
+          find dist -type f -name 'malcrypt-1.1.0-*' -exec cp {} rel/ \;
           cd rel
-          sha256sum malcrypt-1.0.0-* > SHA256SUMS.txt
+          sha256sum malcrypt-1.1.0-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - name: Compose release body
+      - name: Compose release body (English primary)
         run: |
           {
-            cat docs/RELEASE-1.0.0.md
+            cat docs/RELEASE-1.1.0.md
             echo ""
-            echo '## Контрольные суммы'
+            echo '## Checksums'
             echo ''
             echo '```'
             cat rel/SHA256SUMS.txt
             echo '```'
+            echo ''
+            echo '_Русская версия заметок: [RELEASE-1.1.0.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.1.0.ru.md)_'
           } > body.md
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          name: MalCrypt 1.0.0
+          name: MalCrypt 1.1.0
           body_path: body.md
           files: rel/*
           draft: false

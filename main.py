@@ -5,7 +5,7 @@ Usage:
     python main.py                # desktop GUI (PyWebView)
     python main.py --cli encrypt  --in FILE --out FILE --key SECRET
     python main.py --cli decrypt  --in FILE --out FILE --key SECRET
-    python main.py --selftest     # roundtrip proof (ru/en/binary)
+    python main.py --selftest     # roundtrip proof (ru/en/unicode/binary)
     python main.py --show-core    # print cipher_core.mal
 """
 
@@ -14,9 +14,15 @@ from __future__ import annotations
 import argparse
 import base64
 import sys
+import tempfile
+import threading
+import time
+import traceback
 from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
+
+APP_VERSION = "1.1.0"
 
 
 class MalCryptApi:
@@ -25,6 +31,7 @@ class MalCryptApi:
     def __init__(self):
         self.eng = MalCryptEngine()
         self.window = None
+        self._cancel = threading.Event()
 
     # ------------------------------------------------------------- plumbing
     def _push(self, event: str, data: dict) -> None:
@@ -39,24 +46,58 @@ class MalCryptApi:
         except Exception:
             pass
 
-    def _step(self) -> None:
-        self._push("vm", self.eng.last_stats)
+    def _step(self, stats=None) -> None:
+        self._push("vm", stats if stats is not None else self.eng.last_stats)
+
+    def _progress_factory(self, label: str):
+        """Throttled progress reporter (>=120 ms between UI updates)."""
+        state = {"t": 0.0}
+
+        def report(done: int, total: int) -> None:
+            now = time.monotonic()
+            if now - state["t"] < 0.12 and done < total:
+                return
+            state["t"] = now
+            self._push("progress", {
+                "label": label, "done": done, "total": total,
+                "pct": round(100 * done / total) if total else 100,
+            })
+
+        return report
 
     @staticmethod
     def _wrap(fn, *args, **kwargs) -> dict:
         try:
             return {"ok": True, "result": fn(*args, **kwargs)}
         except CipherError as e:
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": str(e), "cancelled": "cancelled" in str(e)}
         except Exception as e:                                # noqa: BLE001
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
     # -------------------------------------------------------------- js api
+    def app_version(self) -> str:
+        return APP_VERSION
+
+    def cancel(self) -> dict:
+        self._cancel.set()
+        return {"ok": True}
+
+    def _finish(self, res: dict) -> dict:
+        """Send a final 100% progress frame so the UI bar always completes."""
+        if res.get("ok"):
+            self._push("progress", {"done": 1, "total": 1, "pct": 100})
+        self._cancel.clear()
+        return res
+
     def encrypt_text(self, text: str, key: str) -> dict:
-        return self._wrap(self.eng.encrypt_text, text, key, self._step)
+        return self._finish(self._wrap(self.eng.encrypt_text, text, key,
+                                       self._step, self._progress_factory("text"),
+                                       self._cancel))
 
     def decrypt_text(self, text: str, key: str) -> dict:
-        return self._wrap(self.eng.decrypt_text, text, key, self._step)
+        return self._finish(self._wrap(self.eng.decrypt_text, text, key,
+                                       self._step, self._progress_factory("text"),
+                                       self._cancel))
 
     def core_source(self) -> str:
         return self.eng.core_source
@@ -78,7 +119,6 @@ class MalCryptApi:
     def pick_save(self, default_name: str) -> dict:
         try:
             import webview
-            import os
             files = self.window.create_file_dialog(
                 webview.SAVE_DIALOG, save_filename=default_name)
             if not files:
@@ -92,10 +132,11 @@ class MalCryptApi:
         dst = src.with_name(src.name + ".mlb")
 
         def work():
-            n = self.eng.encrypt_file(str(src), str(dst), key, self._step)
+            n = self.eng.encrypt_file(str(src), str(dst), key, self._step,
+                                      self._progress_factory("file"), self._cancel)
             return {"out": str(dst), "bytes": n}
 
-        return self._wrap(work)
+        return self._finish(self._wrap(work))
 
     def decrypt_file(self, path: str, key: str) -> dict:
         src = Path(path)
@@ -103,31 +144,36 @@ class MalCryptApi:
         dst = src.with_name(name)
 
         def work():
-            n = self.eng.decrypt_file(str(src), str(dst), key, self._step)
+            n = self.eng.decrypt_file(str(src), str(dst), key, self._step,
+                                      self._progress_factory("file"), self._cancel)
             return {"out": str(dst), "bytes": n}
 
-        return self._wrap(work)
+        return self._finish(self._wrap(work))
 
     def encrypt_bytes(self, name: str, b64data: str, key: str) -> dict:
         data = base64.b64decode(b64data)
 
         def work():
-            box = self.eng.encrypt_bytes(data, key, self._step)
+            box = self.eng.encrypt_bytes(data, key, self._step,
+                                         self._progress_factory("file"),
+                                         self._cancel)
             return {"out_b64": base64.b64encode(box).decode("ascii"),
                     "out_name": name + ".mlb", "bytes": len(data)}
 
-        return self._wrap(work)
+        return self._finish(self._wrap(work))
 
     def decrypt_bytes(self, name: str, b64data: str, key: str) -> dict:
         box = base64.b64decode(b64data)
 
         def work():
-            data = self.eng.decrypt_bytes(box, key, self._step)
+            data = self.eng.decrypt_bytes(box, key, self._step,
+                                          self._progress_factory("file"),
+                                          self._cancel)
             out_name = name[:-4] if name.endswith(".mlb") else name + ".out"
             return {"out_b64": base64.b64encode(data).decode("ascii"),
                     "out_name": out_name, "bytes": len(data)}
 
-        return self._wrap(work)
+        return self._finish(self._wrap(work))
 
     def save_bytes(self, name: str, b64data: str) -> dict:
         pick = self.pick_save(name)
@@ -142,7 +188,7 @@ def run_gui() -> None:
     api = MalCryptApi()
     ui = Path(__file__).resolve().parent / "ui" / "index.html"
     api.window = webview.create_window(
-        "MalCrypt // Malbolge Cipher Core",
+        f"MalCrypt v{APP_VERSION} // Malbolge Cipher Core",
         str(ui),
         js_api=api,
         width=1180, height=780,
@@ -158,13 +204,14 @@ def run_selftest() -> int:
         "Hello, World! The quick brown fox jumps over the lazy dog 0123456789.",
         "Съешь же ещё этих мягких французских булок, да выпей чаю.",
         "Привет / Hello / Привіт — mixed юникод ✓ émoji 🚀",
-        "x" * (BLOCK * 2 + 17),
+        "Секретное сообщение на русском: пароль ℜγξ 42!",
+        "x" * (BLOCK * 4 + 17),   # > 4 blocks -> exercises the process pool
         "",
     ]
     ok = 0
     for i, s in enumerate(cases):
-        ct = eng.encrypt_text(s, "selftest-key")
-        back = eng.decrypt_text(ct, "selftest-key")
+        ct = eng.encrypt_text(s, "ключ-пароль🔑42")
+        back = eng.decrypt_text(ct, "ключ-пароль🔑42")
         good = back == s
         ok += good
         print(f"[{i}] roundtrip {'OK ' if good else 'FAIL'} len={len(s)}")
@@ -194,6 +241,9 @@ def run_cli(args) -> int:
 
 
 def main() -> int:
+    import multiprocessing
+    multiprocessing.freeze_support()   # required for pools in frozen builds
+
     ap = argparse.ArgumentParser(description="MalCrypt - Malbolge cipher")
     ap.add_argument("--cli", dest="mode", choices=["encrypt", "decrypt"],
                     help="headless file mode")
@@ -202,6 +252,7 @@ def main() -> int:
     ap.add_argument("--key")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--show-core", action="store_true")
+    ap.add_argument("--version", action="version", version=APP_VERSION)
     args = ap.parse_args()
 
     if args.show_core:
@@ -219,7 +270,27 @@ def main() -> int:
         print("pywebview is not installed: pip install pywebview\n"
               "CLI mode is still available: python main.py --cli ...")
         return 1
-    run_gui()
+    try:
+        run_gui()
+    except Exception:                                     # noqa: BLE001
+        # windowed builds have no console: persist the traceback where the
+        # user can find it and pop a native message box instead of dying quiet
+        log = Path(tempfile.gettempdir()) / "malcrypt_crash.log"
+        tb = traceback.format_exc()
+        try:
+            log.write_text(tb, encoding="utf-8")
+        except OSError:
+            pass
+        print(tb, file=sys.stderr)
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(               # noqa: PLW
+                None,
+                f"MalCrypt failed to start.\nTraceback saved to:\n{log}",
+                "MalCrypt crash", 0x10)
+        except Exception:                                 # noqa: BLE001
+            pass
+        return 1
     return 0
 
 

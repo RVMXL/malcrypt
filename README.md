@@ -1,91 +1,92 @@
 # MalCrypt
 
-[English](README.en.md) | Русский
+English | [Русский](README.ru.md)
 
-Десктопный шифратор текста и файлов, у которого криптографическое ядро написано на эзотерическом языке **Malbolge** и исполняется во встроенной виртуальной машине. Реальное побайтовое преобразование данных происходит внутри троичной машины — оболочка только маршрутизирует байты и накладывает гамму на данные.
+A desktop text & file encryptor whose cryptographic core is written in the esoteric language **Malbolge** and executed by an embedded virtual machine. The actual byte mixing happens inside the ternary machine — the shell only routes bytes and overlays the keystream onto the data. v1.1.0 fixes the frozen-UI bugs of 1.0.0, adds an in-app language switcher, a VM watchdog, cancel & progress reporting, and a hardened container format.
 
-## Концепция
-
-```
-┌──────────────────────────┐   stdin (соль, ключ, счётчик)   ┌──────────────────────────┐
-│  Оболочка (Python +      │ ──────────────────────────────► │  ВМ Malbolge             │
-│  PyWebView / CLI)        │                                 │  cipher_core.mal:        │
-│                          │ ◄────────────────────────────── │  '/' in → 'p' crz →      │
-│  base64 / .mlb / XOR     │   stdout (троичная гамма)       │  '<' out → 'v' hlt       │
-└──────────────────────────┘                                 └──────────────────────────┘
-```
-
-- **`malcrypt/malbolge_vm.py`** — полный интерпретатор Malbolge по спецификации Бена Олмстеда (1998): троичная память 59049 ячеек, регистры A/C/D, таблицы `xlat1`/`xlat2`, троичная операция **crz**, самошифрование инструкций после исполнения. Верифицирован на канонических программах (Hello world, cat).
-- **`malcrypt/data/cipher_core.mal`** — настоящее ядро шифрования на Malbolge, синтезированное инструментом `tools/forge_malbolge.py`: читает байты через `/`, пропускает их через нелинейную троичную операцию **crz**, выдаёт гамму через `<`.
-- **`malcrypt/cipher_engine.py`** — потоковый шифр MTSC-1: гамма VM накладывается на данные (XOR), контейнер `.mlb` содержит соль и контрольную сумму.
-
-## Схема MTSC-1
-
-Ключ: `kdf = sha256(пароль)`. Сообщение получает случайную **соль** (16 байт) и блоки по 512 байт со **счётчиком**. На каждый блок VM запускается с входом:
+## Concept
 
 ```
-соль×3 свипа: [kdf(1), salt(1), ctr(1)] × 96   (каждый байт → '/', 'p', 'p', 'p')
+┌──────────────────────────┐  stdin (salt, key, counter)   ┌──────────────────────────┐
+│  Shell (Python +         │ ────────────────────────────► │  Malbolge VM             │
+│  PyWebView / CLI)        │                               │  cipher_core.mal:        │
+│                          │ ◄──────────────────────────── │  '/' in → 'p' crz →      │
+│  base64 / .mlb / XOR     │  stdout (ternary keystream)   │  '<' out → 'v' hlt       │
+└──────────────────────────┘                               └──────────────────────────┘
 ```
 
-Байты смешиваются операцией crz в троичный регион памяти, затем VM выдаёт 512 байт гаммы цепочкой `out_i = crz(out_{i-1}, ячейка)`. Гамма XOR-ится с блоком данных. Расшифрование идентично: та же последовательность → та же гамма → XOR → исходный текст. Обратимость проверяется тестами на русском, английском, юникоде и бинарных данных.
+- **`malcrypt/malbolge_vm.py`** — a full Malbolge interpreter per Ben Olmstead's 1998 specification: ternary memory of 59049 words, A/C/D registers, the `xlat1`/`xlat2` tables, the ternary **crz** operation, instruction self-encryption after execution. Verified against the canonical programs (Hello world, cat).
+- **`malcrypt/data/cipher_core.mal`** — the real Malbolge cipher core, synthesized by the `tools/forge_malbolge.py` tool: reads bytes via `/`, mixes them through the non-linear ternary **crz** operation, emits the keystream via `<`. An embedded copy ships inside the Python package, so the frozen executable always finds its core.
+- **`malcrypt/cipher_engine.py`** — the MTSC-1 stream cipher: the VM keystream is XORed onto the data; the `.mlb` container carries the salt, the format version and a checksum.
 
-Контейнер `.mlb`: `MLBC` | версия | флаги | соль(16) | crc32 | шифротекст. Для текста контейнер кодируется в Base64.
+## MTSC-1 scheme
 
-## Запуск
+The key seed is derived from the password with PBKDF2-HMAC-SHA256 (120,000 iterations, random 16-byte salt). Each 512-byte block gets its own counter, and the VM is fed:
+
+```
+3 sweeps × [ kdf(1) | salt(1) | counter(1) ] × 96   (every byte enters via '/')
+```
+
+The bytes are mixed by the crz operation in the ternary memory region, then the VM emits 512 keystream bytes in a `out_i = crz(out_{i-1}, cell)` chain. Each data block is XORed against the **tail** of that 512-byte output, where all absorbed input has diffused into the machine state. Decryption is identical: same sequence → same keystream → XOR → original text. Roundtrip is proven by tests on Russian, English, mixed Unicode and binary data.
+
+Container `.mlb`: `MLBC` | version | flags | salt(16) | crc32 | ciphertext. Text mode encodes the same container in Base64. Wrong passwords are detected by three independent layers (v2 framing prefix, crc32, keystream mismatch). Containers written by 1.0.0 (version 1) remain decryptable.
+
+## Running
 
 ```bash
-pip install pywebview        # только для GUI
-python main.py               # десктопное приложение
+pip install pywebview        # GUI dependency only
+python main.py               # desktop app
 ```
 
-CLI (без зависимостей GUI):
+CLI (no GUI dependencies):
 
 ```bash
-python main.py --selftest                              # доказательство обратимости
-python main.py --cli encrypt --in f.txt --out f.txt.mlb --key "секрет"
-python main.py --cli decrypt --in f.txt.mlb --out f.txt --key "секрет"
-python main.py --show-core                             # исходник ядра Malbolge
+python main.py --selftest                              # roundtrip proof
+python main.py --cli encrypt --in f.txt --out f.txt.mlb --key "secret"
+python main.py --cli decrypt --in f.txt.mlb --out f.txt --key "secret"
+python main.py --show-core                             # Malbolge core source
+python main.py --version
 ```
 
-## Интерфейс
+## Interface
 
-Тёмная тема «терминал», моноширинный шрифт. Вкладки **Текст** (ввод/результат, ключ, шифрование/расшифрование) и **Файлы** (drag-and-drop любого файла). Кнопка **«Показать код ядра Malbolge»** открывает реальный исполняемый код `cipher_core.mal`. Виджет **Live Malbolge VM** показывает счётчик выполненных троичных циклов, счётчики операций (`crz`, `in`, `out`), регистры A/C/D и текущую операцию машины прямо во время шифрования.
+Dark terminal theme, monospaced type. **Text** tab (input/result, key, encrypt/decrypt) and **Files** tab (drag-and-drop of any file). The **"Show Malbolge core code"** button opens the real executable `cipher_core.mal`. The **Live Malbolge VM** widget shows the ternary cycle counter, operation counters (`crz`, `in`, `out`), A/C/D registers and the current machine operation while encryption runs. The UI speaks **English and Russian** — switch languages in the header; the choice is remembered. Every long operation shows a progress bar with elapsed time and a stop button; VM runs are bounded by a step watchdog, so a stalled run reports an error instead of freezing the app.
 
-## Пересборка ядра
+## Rebuilding the core
 
-`tools/forge_malbolge.py` синтезирует `cipher_core.mal` с нуля: символическая трассировка C/D-указателей, размещение операций в позиции-совместимые ячейки, XLAT2-прообразы для указательных констант, проверка на реальной ВМ (загрузка, 1:1 вход/выход, чувствительность к ключу/соли/счётчику). Запуск: `python tools/forge_malbolge.py`.
+`tools/forge_malbolge.py` synthesizes `cipher_core.mal` from scratch: symbolic C/D-pointer tracing, op placement into position-compatible cells, XLAT2 preimages for pointer constants, verification on the real VM (loading, 1:1 input/output, key/salt/counter sensitivity). Run: `python tools/forge_malbolge.py`. After any change to the core, regenerate the embedded copy with `python tools/embed_core.py`.
 
-## Производительность и ограничения
+## Performance and limitations
 
-- Текст шифруется мгновенно; файлы — ~250 КБ/с (каждые 512 байт = один запуск ВМ, ~8 тыс. троичных циклов).
-- MTSC-1 — образовательный эзотерический шифр: гамма полностью меняется при смене ключа, соли или счётчика блока, но **не обладает лавинным эффектом** на одиночные битовые отличия (операция crz принципиально сжимает различия) и **не проходил криптографический анализ**. Для настоящих секретов используйте проверенные примитивы.
+- Text encrypts instantly; files run at roughly 0.5–1 MB/min in one process and several times faster on multi-core machines (blocks are executed in a process pool since 1.1.0; every 512 bytes = one VM run of ~10k ternary cycles).
+- MTSC-1 is an educational esoteric cipher: the keystream changes completely with a different key, salt or block counter, but **crz fundamentally compresses differences** (no avalanche effect on single-bit input changes) and **has not undergone cryptographic analysis**. Use proven primitives for real secrets.
 
-## Структура
+## Structure
 
 ```
-malcrypt/            пакет: ВМ, движок, cipher_core.mal
-tools/               синтезатор ядра
-ui/                  интерфейс (HTML/CSS/JS)
-tests/               тесты ВМ и движка
-.github/workflows    CI и сборка релизов
+malcrypt/            package: VM, engine, cipher_core.mal
+tools/               core synthesizer + embedded-copy generator
+ui/                  interface (HTML/CSS/JS, EN/RU)
+tests/               VM and engine tests
+.github/workflows    CI and release builds
 ```
 
-## Разработка
+## Development
 
 ```bash
 pip install pytest
 python -m pytest tests/ -q
 ```
 
-История изменений — [CHANGELOG.md](CHANGELOG.md).
+Changelog — [CHANGELOG.md](CHANGELOG.md).
 
-## Лицензия
+## License
 
 [Apache-2.0](LICENSE) © 2026 RVMXL
 
-## Поддержка
+## Support
 
-Если проект оказался полезным, вы можете поддержать автора:
+If you find the project useful, you can support the author:
 
 * **USDT (TRC-20):** `TCq2uVAyJXj8nhA9vZuE1PPMCVq7zVKUo6`
 * **TON / USDT (TON):** `UQCgJWZwDLIZ9DTHslrPIFtrx1grTxR1I9Hm1hlnnlVtkTnG`

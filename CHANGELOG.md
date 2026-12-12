@@ -1,15 +1,31 @@
 # Changelog
 
-[English](CHANGELOG.en.md) | Русский
+English | [Русский](CHANGELOG.ru.md)
 
-Все заметные изменения MalCrypt фиксируются здесь; порядок — обратный хронологический, дата версии = дата релизного коммита в git.
+All notable changes to MalCrypt are documented here; the order is reverse-chronological, and the version date is the date of the release commit in git.
+
+## [1.1.0] — 2026-12-12
+
+The "it actually works" release: fixes the frozen interface of 1.0.0, hardens the runtime, and adds language switching, progress reporting and cancellation.
+
+- All platforms: **Fixed: UI froze at startup with an "endless encryption" state.** The JS bridge object was captured before pywebview injected it, so the app rendered but stayed dead — the core viewer hung on «loading…», the core-code modal was empty, and an encrypt attempt disabled the buttons forever. The bridge is now resolved dynamically with a boot screen, retry button and explicit error if it never appears.
+- All platforms: **Fixed: a broken call path could still fail encryption** (`_step` callback signature mismatch surfaced as a TypeError); the bridge now reports every failure as a readable status message.
+- All platforms: **VM watchdog.** Every core run is bounded (400k steps ≈ 40× a normal run), so a stalled or corrupt VM run raises a clear error instead of hanging the app forever.
+- All platforms: **Cancel + progress.** Long operations show a live progress bar with percentage and elapsed time, plus a STOP button that interrupts the job between VM runs and inside the core's input loop.
+- All platforms: **In-app language switcher (EN/RU)** in the header, remembered between sessions; defaults follow the OS language. All labels, placeholders and statuses are localized; counters use the active locale.
+- All platforms: **Hardened container format v2.** Password seed derivation moved to PBKDF2-HMAC-SHA256 (120k iterations); plaintexts are framed with a fixed prefix and XORed against the tail of the 512-byte VM output. This closes a v1 weakness where some wrong-password attempts on short texts silently succeeded (the core's first output bytes barely depend on the key). Containers from 1.0.0 (v1) remain decryptable.
+- All platforms: **Parallel block execution.** Multi-block messages distribute their VM runs across a process pool (~an order of magnitude faster on large files), with a transparent fallback to sequential execution where pools are unavailable. Fixed a memory-template sharing bug that corrupted pool runs.
+- All platforms: **Files tab reworked.** Drag-and-drop now only selects the file (with a name chip); encrypt/decrypt run on explicit button press, and dropped files save through a save dialog. Decryption no longer overwrites the pasted payload in the text tab.
+- All platforms: **Crash diagnostics.** In windowed builds, startup failures are written to `malcrypt_crash.log` in the temp directory and reported in a native message box instead of dying silently; `--version` added to the CLI.
+- Windows: first-launch freeze reduced by bundling the core into the package (embedded fallback + `--add-data`) and by initializing multiprocessing correctly under PyInstaller (`freeze_support`).
+- CI: 30 VM/engine tests (was 19), including Unicode/Cyrillic roundtrips, wrong-password detection, watchdog, cancellation, v1 containers and the parallel path.
 
 ## [1.0.0] — 2026-12-13
 
-Первый выпуск: шифратор текста и файлов с криптографическим ядром на языке Malbolge, исполняемым во встроенной виртуальной машине.
+The first release: a text & file encryptor with a cryptographic core written in Malbolge, executed by an embedded virtual machine.
 
-- Все платформы: **криптоядро на Malbolge.** Ядро `cipher_core.mal` синтезировано инструментом `tools/forge_malbolge.py` и исполняется в полноценной ВМ Malbolge (троичная память 59049 ячеек, регистры A/C/D, таблицы xlat1/xlat2, операция crz, самошифрование инструкций). Все байтовые преобразования гаммы происходят внутри машины; оболочка только накладывает гамму на данные.
-- Все платформы: **потоковый шифр MTSC-1.** На каждый блок 512 байт ВМ получает соль, SHA-256 ключа и счётчик блока, выдаёт гамму цепочкой `out_i = crz(out_{i-1}, ячейка)`. Смена ключа, соли или счётчика блока полностью меняет гамму (проверено на ВМ). Контейнер `.mlb` содержит соль и crc32 открытого текста; неверный ключ детектируется.
-- Все платформы: **интерфейс «терминал».** Вкладки «Текст» и «Файлы» (drag-and-drop), кнопка «Показать код ядра Malbolge», виджет Live Malbolge VM со счётчиком троичных циклов, операциями crz/in/out и регистрами A/C/D.
-- Все платформы: **CLI и самопроверка.** `--cli encrypt/decrypt`, `--selftest` (обратимость на русском/английском/юникоде/бинарных данных, детект неверного ключа), `--show-core`.
-- Сборка: CI с тестами ВМ и движка (19 тестов), сборка релизных бинарников (Windows/Linux/macOS) через PyInstaller в GitHub Actions.
+- All platforms: **Malbolge crypto core.** The `cipher_core.mal` core is synthesized by the `tools/forge_malbolge.py` tool and executed by a full Malbolge VM (ternary memory of 59049 words, A/C/D registers, xlat1/xlat2 tables, the crz operation, instruction self-encryption). All keystream byte transforms happen inside the machine; the shell only overlays the keystream onto the data.
+- All platforms: **MTSC-1 stream cipher.** For every 512-byte block the VM receives the salt, the SHA-256 of the key and the block counter, and emits the keystream in an `out_i = crz(out_{i-1}, cell)` chain. Changing the key, salt or block counter changes the keystream completely (verified on the VM). The `.mlb` container carries the salt and a crc32 of the plaintext; wrong keys are detected.
+- All platforms: **Terminal interface.** Text and Files tabs (drag-and-drop), a "Show Malbolge core code" button, and a Live Malbolge VM widget with the ternary cycle counter, crz/in/out operations and A/C/D registers.
+- All platforms: **CLI and self-test.** `--cli encrypt/decrypt`, `--selftest` (roundtrip on Russian/English/Unicode/binary data, wrong-key detection), `--show-core`.
+- Build: CI with VM and engine tests (19), release binaries (Windows/Linux/macOS) built via PyInstaller in GitHub Actions.
