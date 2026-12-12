@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: malcrypt-1.0.0-win64.exe
+            sep: ';'
+            py: '3.12'
+          - os: ubuntu-latest
+            artifact: malcrypt-1.0.0-linux64
+            sep: ':'
+            py: '3.12'
+          - os: macos-latest
+            artifact: malcrypt-1.0.0-macos
+            sep: ':'
+            py: '3.12'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.py }}
+      - name: Install build deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pywebview pyinstaller
+      - name: Build binary
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name malcrypt
+          --add-data "malcrypt/data/cipher_core.mal${{ matrix.sep }}malcrypt/data"
+          --add-data "ui${{ matrix.sep }}ui"
+          --collect-all webview
+          main.py
+      - name: Rename artifact (unix)
+        if: runner.os != 'Windows'
+        run: cp dist/malcrypt dist/${{ matrix.artifact }} && chmod +x dist/${{ matrix.artifact }}
+      - name: Rename artifact (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Copy-Item dist\malcrypt.exe dist\${{ matrix.artifact }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Flatten artifacts
+        run: |
+          mkdir -p rel
+          find dist -type f -name 'malcrypt-1.0.0-*' -exec cp {} rel/ \;
+          cd rel
+          sha256sum malcrypt-1.0.0-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Compose release body
+        run: |
+          {
+            cat docs/RELEASE-1.0.0.md
+            echo ""
+            echo '## Контрольные суммы'
+            echo ''
+            echo '```'
+            cat rel/SHA256SUMS.txt
+            echo '```'
+          } > body.md
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MalCrypt 1.0.0
+          body_path: body.md
+          files: rel/*
+          draft: false
+          prerelease: false

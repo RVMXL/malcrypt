@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""MalCrypt - text & file encryptor with a real Malbolge cipher core.
+
+Usage:
+    python main.py                # desktop GUI (PyWebView)
+    python main.py --cli encrypt  --in FILE --out FILE --key SECRET
+    python main.py --cli decrypt  --in FILE --out FILE --key SECRET
+    python main.py --selftest     # roundtrip proof (ru/en/binary)
+    python main.py --show-core    # print cipher_core.mal
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import sys
+from pathlib import Path
+
+from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
+
+
+class MalCryptApi:
+    """JavaScript bridge for the PyWebView UI."""
+
+    def __init__(self):
+        self.eng = MalCryptEngine()
+        self.window = None
+
+    # ------------------------------------------------------------- plumbing
+    def _push(self, event: str, data: dict) -> None:
+        if self.window is None:
+            return
+        try:
+            import json
+            self.window.evaluate_js(
+                "window.dispatchEvent(new CustomEvent('mlc',"
+                f"{json.dumps({'detail': {'event': event, 'data': data}})}))"
+            )
+        except Exception:
+            pass
+
+    def _step(self) -> None:
+        self._push("vm", self.eng.last_stats)
+
+    @staticmethod
+    def _wrap(fn, *args, **kwargs) -> dict:
+        try:
+            return {"ok": True, "result": fn(*args, **kwargs)}
+        except CipherError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:                                # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    # -------------------------------------------------------------- js api
+    def encrypt_text(self, text: str, key: str) -> dict:
+        return self._wrap(self.eng.encrypt_text, text, key, self._step)
+
+    def decrypt_text(self, text: str, key: str) -> dict:
+        return self._wrap(self.eng.decrypt_text, text, key, self._step)
+
+    def core_source(self) -> str:
+        return self.eng.core_source
+
+    def core_info(self) -> dict:
+        return self.eng.core_info()
+
+    def pick_open(self) -> dict:
+        try:
+            import webview
+            files = self.window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=False)
+            if not files:
+                return {"ok": False, "error": "cancelled"}
+            return {"ok": True, "result": str(files[0])}
+        except Exception as e:                                # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    def pick_save(self, default_name: str) -> dict:
+        try:
+            import webview
+            import os
+            files = self.window.create_file_dialog(
+                webview.SAVE_DIALOG, save_filename=default_name)
+            if not files:
+                return {"ok": False, "error": "cancelled"}
+            return {"ok": True, "result": str(files[0])}
+        except Exception as e:                                # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    def encrypt_file(self, path: str, key: str) -> dict:
+        src = Path(path)
+        dst = src.with_name(src.name + ".mlb")
+
+        def work():
+            n = self.eng.encrypt_file(str(src), str(dst), key, self._step)
+            return {"out": str(dst), "bytes": n}
+
+        return self._wrap(work)
+
+    def decrypt_file(self, path: str, key: str) -> dict:
+        src = Path(path)
+        name = src.name[:-4] if src.name.endswith(".mlb") else src.name + ".out"
+        dst = src.with_name(name)
+
+        def work():
+            n = self.eng.decrypt_file(str(src), str(dst), key, self._step)
+            return {"out": str(dst), "bytes": n}
+
+        return self._wrap(work)
+
+    def encrypt_bytes(self, name: str, b64data: str, key: str) -> dict:
+        data = base64.b64decode(b64data)
+
+        def work():
+            box = self.eng.encrypt_bytes(data, key, self._step)
+            return {"out_b64": base64.b64encode(box).decode("ascii"),
+                    "out_name": name + ".mlb", "bytes": len(data)}
+
+        return self._wrap(work)
+
+    def decrypt_bytes(self, name: str, b64data: str, key: str) -> dict:
+        box = base64.b64decode(b64data)
+
+        def work():
+            data = self.eng.decrypt_bytes(box, key, self._step)
+            out_name = name[:-4] if name.endswith(".mlb") else name + ".out"
+            return {"out_b64": base64.b64encode(data).decode("ascii"),
+                    "out_name": out_name, "bytes": len(data)}
+
+        return self._wrap(work)
+
+    def save_bytes(self, name: str, b64data: str) -> dict:
+        pick = self.pick_save(name)
+        if not pick.get("ok"):
+            return pick
+        Path(pick["result"]).write_bytes(base64.b64decode(b64data))
+        return {"ok": True, "result": pick["result"]}
+
+
+def run_gui() -> None:
+    import webview
+    api = MalCryptApi()
+    ui = Path(__file__).resolve().parent / "ui" / "index.html"
+    api.window = webview.create_window(
+        "MalCrypt // Malbolge Cipher Core",
+        str(ui),
+        js_api=api,
+        width=1180, height=780,
+        min_size=(960, 640),
+        background_color="#05070d",
+    )
+    webview.start(http_server=True)
+
+
+def run_selftest() -> int:
+    eng = MalCryptEngine()
+    cases = [
+        "Hello, World! The quick brown fox jumps over the lazy dog 0123456789.",
+        "Съешь же ещё этих мягких французских булок, да выпей чаю.",
+        "Привет / Hello / Привіт — mixed юникод ✓ émoji 🚀",
+        "x" * (BLOCK * 2 + 17),
+        "",
+    ]
+    ok = 0
+    for i, s in enumerate(cases):
+        ct = eng.encrypt_text(s, "selftest-key")
+        back = eng.decrypt_text(ct, "selftest-key")
+        good = back == s
+        ok += good
+        print(f"[{i}] roundtrip {'OK ' if good else 'FAIL'} len={len(s)}")
+    try:
+        eng.decrypt_text(eng.encrypt_text("a", "1"), "2")
+        print("[!] wrong-key detection: FAIL")
+    except CipherError:
+        print("[+] wrong-key detection: OK")
+        ok += 1
+    print(f"{ok}/{len(cases) + 1} checks passed")
+    return 0 if ok == len(cases) + 1 else 1
+
+
+def run_cli(args) -> int:
+    eng = MalCryptEngine()
+    try:
+        if args.mode == "encrypt":
+            n = eng.encrypt_file(args.inp, args.out, args.key)
+            print(f"encrypted {n} bytes -> {args.out}")
+        else:
+            n = eng.decrypt_file(args.inp, args.out, args.key)
+            print(f"decrypted {n} bytes -> {args.out}")
+        return 0
+    except CipherError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="MalCrypt - Malbolge cipher")
+    ap.add_argument("--cli", dest="mode", choices=["encrypt", "decrypt"],
+                    help="headless file mode")
+    ap.add_argument("--in", dest="inp")
+    ap.add_argument("--out", dest="out")
+    ap.add_argument("--key")
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--show-core", action="store_true")
+    args = ap.parse_args()
+
+    if args.show_core:
+        print(MalCryptEngine().core_source)
+        return 0
+    if args.selftest:
+        return run_selftest()
+    if args.mode:
+        if not (args.inp and args.out and args.key):
+            ap.error("--cli requires --in, --out and --key")
+        return run_cli(args)
+    try:
+        import webview  # noqa: F401
+    except ImportError:
+        print("pywebview is not installed: pip install pywebview\n"
+              "CLI mode is still available: python main.py --cli ...")
+        return 1
+    run_gui()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

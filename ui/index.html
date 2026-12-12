@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>MalCrypt // Malbolge Cipher Core</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="crt"></div>
+
+<header>
+  <div class="logo">
+    <span class="glitch" data-text="MALCRYPT">MALCRYPT</span>
+    <span class="ver">v1.0.0</span>
+  </div>
+  <div class="sub">// криптоядро на языке Malbolge исполняется в встроенной VM</div>
+  <button id="btn-core" class="ghost">ПОКАЗАТЬ КОД ЯДРА MALBOLGE</button>
+</header>
+
+<nav>
+  <button class="tab active" data-tab="text">ТЕКСТ</button>
+  <button class="tab" data-tab="files">ФАЙЛЫ</button>
+</nav>
+
+<main>
+  <!-- ==================== TEXT TAB ==================== -->
+  <section id="tab-text" class="panel active">
+    <div class="cols">
+      <div class="col">
+        <label>ВВОД // ОТКРЫТЫЙ ТЕКСТ</label>
+        <textarea id="inp" spellcheck="false" placeholder="введите текст…"></textarea>
+      </div>
+      <div class="col">
+        <label>РЕЗУЛЬТАТ // BASE64</label>
+        <textarea id="out" spellcheck="false" readonly placeholder="результат появится здесь"></textarea>
+      </div>
+    </div>
+    <div class="row">
+      <div class="keybox">
+        <label>КЛЮЧ / ПАРОЛЬ</label>
+        <input id="key" type="password" placeholder="секретный ключ">
+        <button id="key-eye" class="ghost" title="показать/скрыть">👁</button>
+      </div>
+      <button id="btn-enc" class="neon">▶ ЗАШИФРОВАТЬ</button>
+      <button id="btn-dec" class="neon mag">◀ РАСШИФРОВАТЬ</button>
+      <button id="btn-copy" class="ghost">КОПИРОВАТЬ</button>
+    </div>
+    <div id="text-status" class="status">гом ready_</div>
+  </section>
+
+  <!-- ==================== FILES TAB ==================== -->
+  <section id="tab-files" class="panel">
+    <div id="drop" class="dropzone">
+      <div class="dz-icon">[⇩]</div>
+      <div class="dz-text">перетащите файл сюда<br>или</div>
+      <button id="btn-pick" class="neon">ВЫБРАТЬ ФАЙЛ</button>
+      <div class="dz-hint">любой тип · шифруется блоками по 512 байт через VM Malbolge</div>
+    </div>
+    <div class="row">
+      <div class="keybox">
+        <label>КЛЮЧ / ПАРОЛЬ</label>
+        <input id="key-f" type="password" placeholder="секретный ключ">
+      </div>
+      <button id="btn-fenc" class="neon">🔒 ЗАШИФРОВАТЬ ФАЙЛ</button>
+      <button id="btn-fdec" class="neon mag">🔓 РАСШИФРОВАТЬ ФАЙЛ</button>
+    </div>
+    <div id="file-status" class="status">файловый режим готов_</div>
+  </section>
+
+  <!-- ==================== LIVE VM ==================== -->
+  <section class="live">
+    <div class="live-head">
+      <span class="live-title">◉ LIVE MALBOLGE VM</span>
+      <span class="live-dot" id="live-dot"></span>
+    </div>
+    <div class="live-body">
+      <pre id="vm-code" class="vm-code">ядро загружается…</pre>
+      <div class="vm-meters">
+        <div class="meter big"><span class="m-label">ТРОИЧНЫЕ ЦИКЛЫ</span><span id="m-cycles" class="m-val">0</span></div>
+        <div class="meter"><span class="m-label">CRZ</span><span id="m-crz" class="m-val">0</span></div>
+        <div class="meter"><span class="m-label">OUT</span><span id="m-out" class="m-val">0</span></div>
+        <div class="meter"><span class="m-label">IN</span><span id="m-in" class="m-val">0</span></div>
+        <div class="meter"><span class="m-label">REG A</span><span id="m-a" class="m-val">0</span></div>
+        <div class="meter"><span class="m-label">REG C</span><span id="m-c" class="m-val">0</span></div>
+        <div class="meter"><span class="m-label">REG D</span><span id="m-d" class="m-val">0</span></div>
+        <div class="meter"><span class="m-label">СЛЕД. ОП</span><span id="m-op" class="m-val">—</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ==================== CORE MODAL ==================== -->
+<div id="modal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span>cipher_core.mal // ядро шифрования на Malbolge</span>
+      <button id="modal-close" class="ghost">[X]</button>
+    </div>
+    <pre id="modal-code" class="modal-code"></pre>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

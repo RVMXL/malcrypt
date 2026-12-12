@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "length": 10030,
+    "p0": 4045,
+    "V": 37,
+    "D0": 38,
+    "n_in": 864,
+    "n_out": 512,
+    "groups": 96,
+    "sweeps": 3,
+    "pointer_cells": {
+      "1232": 58,
+      "1254": 36,
+      "1276": 108,
+      "1348": 36,
+      "4045": 37
+    },
+    "steps_per_out": 19.58984375
+  },
+  "eval": {
+    "counter_diff": 0.9765625,
+    "salt_diff": 0.025390625,
+    "avalanche_mean": 0.027374267578125,
+    "avalanche_min": 0.0,
+    "avalanche_max": 0.1171875,
+    "random_salt_diff": 1.0,
+    "random_key_diff": 1.0
+  }
+}
