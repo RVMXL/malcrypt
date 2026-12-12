@@ -57,13 +57,16 @@ function setError(id, msg) {
 
 const timers = {};
 function progressShow(which, label) {
+  if (timers[which] && timers[which].iv) clearInterval(timers[which].iv);
   $('p-' + which).classList.remove('hidden');
   $('pe-' + which).textContent = '';
-  timers[which] = { t0: Date.now(), label,
-    iv: setInterval(() => {
-      const s = (Date.now() - timers[which].t0) / 1000;
-      $('pe-' + which).textContent = '· ' + s.toFixed(1) + 's';
-    }, 100) };
+  timers[which] = { t0: Date.now(), label, finished: false, iv: null };
+  timers[which].iv = setInterval(() => {
+    const tm = timers[which];
+    if (!tm || tm.finished) { clearInterval(timers[which].iv); return; }
+    const s = (Date.now() - tm.t0) / 1000;
+    $('pe-' + which).textContent = '· ' + s.toFixed(1) + 's';
+  }, 100);
 }
 function progressUpdate(which, pct) {
   $('pf-' + which).style.width = pct + '%';
@@ -72,11 +75,13 @@ function progressUpdate(which, pct) {
 function progressDone(which) {
   progressUpdate(which, 100);
   const s = ((Date.now() - (timers[which] ? timers[which].t0 : Date.now())) / 1000);
+  if (timers[which]) timers[which].finished = true;
   clearInterval(timers[which] && timers[which].iv);
   setTimeout(() => $('p-' + which).classList.add('hidden'), 600);
   return s.toFixed(1);
 }
 function progressFail(which) {
+  if (timers[which]) timers[which].finished = true;
   clearInterval(timers[which] && timers[which].iv);
   $('p-' + which).classList.add('hidden');
 }
@@ -195,7 +200,15 @@ window.addEventListener('mlc', e => {
     window._dotT = setTimeout(() => $('live-dot').classList.remove('on'), 900);
   } else if (event === 'progress' && data) {
     const which = data.label === 'file' ? 'file' : 'text';
-    if ($('p-' + which).classList.contains('hidden')) progressShow(which, data.label);
+    const tm = timers[which];
+    // a late-arriving event for an already finished operation must not
+    // restart the elapsed-seconds timer (the "infinite counter" bug)
+    if (tm && tm.finished) return;
+    const total = data.total || 0, done = data.done || 0;
+    if ($('p-' + which).classList.contains('hidden')) {
+      if (total && done >= total) return;     // terminal event, bar already hidden
+      progressShow(which, data.label);
+    }
     progressUpdate(which, data.pct || 0);
     // log 10% milestones only, so the console stays readable
     const pct = Math.floor((data.pct || 0) / 10) * 10;

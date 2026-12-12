@@ -1,8 +1,10 @@
 # MalCrypt
 
+<p align="right"><img src="icons/malcrypt.png" alt="MalCrypt icon" width="110"></p>
+
 English | [Русский](README.ru.md)
 
-A desktop text & file encryptor whose cryptographic core is written in the esoteric language **Malbolge** and executed by an embedded virtual machine. The actual byte mixing happens inside the ternary machine — the shell only routes bytes and overlays the keystream onto the data. v1.1.0 fixes the frozen-UI bugs of 1.0.0, adds an in-app language switcher, a VM watchdog, cancel & progress reporting, and a hardened container format.
+A desktop text & file encryptor whose cryptographic core is written in the esoteric language **Malbolge** and executed by an embedded virtual machine. The actual byte mixing happens inside the ternary machine — the shell only routes bytes and overlays the keystream onto the data. The 1.1.x line fixes the frozen-UI bugs of 1.0.0 and polishes the interface (themed scrollbars, a live VM console, an app icon, an honest slow-start screen), adds an in-app language switcher, a VM watchdog, cancel & progress reporting, and a hardened container format.
 
 ## Concept
 
@@ -83,6 +85,8 @@ Changelog — [CHANGELOG.md](CHANGELOG.md).
 ## License
 
 [Apache-2.0](LICENSE) © 2026 RVMXL
+
+Third-party components and their licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) (Russian version: [THIRD-PARTY-NOTICES.ru.md](THIRD-PARTY-NOTICES.ru.md)).
 
 ## Support
 

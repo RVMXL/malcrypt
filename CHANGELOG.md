@@ -4,6 +4,16 @@ English | [Русский](CHANGELOG.ru.md)
 
 All notable changes to MalCrypt are documented here; the order is reverse-chronological, and the version date is the date of the release commit in git.
 
+## [1.1.2] — 2026-12-13
+
+A packaging and polish release driven by real-usage feedback; the crypto and the container format are untouched.
+
+- All platforms: **Fixed: the elapsed-seconds counter could tick forever after a finished operation.** A late progress event arriving from the UI bridge after completion restarted the timer with nobody left to stop it. Late events are now ignored once an operation is finished, and a new operation can no longer inherit a live interval.
+- All platforms: **App icon.** A neon "M" glitch on the terminal-dark tile, in the social-preview style; `icons/malcrypt.png/.ico/.icns`, embedded into the Windows and macOS builds, PNG on Linux.
+- All platforms: **Third-party notices.** `THIRD-PARTY-NOTICES.md` / `.ru.md` list every distributed component and license: pywebview (BSD-3-Clause), PyInstaller (GPL-2.0+ with bootloader exception), CPython (PSF-2.0), the public-domain 1998 Malbolge reference interpreter and build-time tools; linked from the READMEs.
+- All platforms: **Boot-screen wording.** The slow-start note no longer says "first launch" — any launch may take 10–15 s; a transient "not responding" window is normal.
+- Releases: **Fixed: the "Русский" link in release notes led to a 404.** Relative doc links are absolutized when the release body is composed, and the bodies of already-published releases were patched.
+
 ## [1.1.1] — 2026-12-13
 
 Interface polish round driven by first-run feedback; the crypto and the container format are untouched.
