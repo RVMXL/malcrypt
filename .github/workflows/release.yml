@@ -42,6 +42,7 @@ jobs:
           --collect-all webview
           main.py
       - name: Smoke-test binary (selftest)
+        shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             ./dist/malcrypt.exe --selftest
