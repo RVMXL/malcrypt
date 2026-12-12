@@ -22,7 +22,7 @@ from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 
 
 class MalCryptApi:

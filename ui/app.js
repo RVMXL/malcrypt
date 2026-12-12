@@ -1,4 +1,4 @@
-/* MalCrypt UI logic (v1.1.0)
+/* MalCrypt UI logic (v1.1.1)
  * The pywebview bridge is injected AFTER the page loads, so we never cache
  * window.pywebview.api: every access goes through getApi(), the boot overlay
  * waits for the bridge (with retry), and every call is guarded so buttons
@@ -7,87 +7,10 @@
  */
 const $ = (id) => document.getElementById(id);
 
-/* ---------------- i18n ---------------- */
-const I18N = {
-  en: {
-    'boot.loading': 'loading Malbolge VM core…',
-    'boot.failed': 'UI bridge is not responding. Restart the app or retry.',
-    'boot.retry': 'RETRY',
-    'app.sub': '// Malbolge cipher core executed inside an embedded VM',
-    'app.core': 'SHOW MALBOLGE CORE CODE',
-    'tab.text': 'TEXT', 'tab.files': 'FILES',
-    'text.input': 'INPUT // PLAINTEXT', 'text.output': 'RESULT // BASE64',
-    'ph.input': 'enter text…', 'ph.output': 'result appears here',
-    'ph.key': 'secret key',
-    'common.key': 'KEY / PASSWORD', 'common.copy': 'COPY',
-    'common.cancel': 'STOP',
-    'text.encrypt': '▶ ENCRYPT', 'text.decrypt': '◀ DECRYPT',
-    'files.drop': 'drop a file here<br>or',
-    'files.pick': 'CHOOSE FILE',
-    'files.hint': 'any type · encrypted in 512-byte blocks through the Malbolge VM',
-    'files.encrypt': '🔒 ENCRYPT FILE', 'files.decrypt': '🔓 DECRYPT FILE',
-    'files.save': '💾 SAVE RESULT',
-    'vm.cycles': 'TERNARY CYCLES', 'vm.op': 'LAST OP',
-    'modal.title': 'the Malbolge encryption core',
-    'st.ready': 'ready_',
-    'st.fileReady': 'file mode ready_',
-    'st.needKey': 'error: enter the key', 'st.needText': 'error: enter the text',
-    'st.needPayload': 'error: paste the payload', 'st.needFile': 'error: choose a file',
-    'st.vmRun': 'VM is running the ternary cycle…',
-    'st.vmFile': 'VM is encrypting blocks through Malbolge…',
-    'st.reading': 'reading file…',
-    'st.encrypted': 'encrypted', 'st.decrypted': 'decrypted',
-    'st.mtsc': 'MTSC-1 symmetric stream via the Malbolge VM',
-    'st.copied': 'result copied_',
-    'st.chosen': 'file chosen: ',
-    'st.cancelled': 'cancelled by user',
-    'st.savedTo': 'saved: ',
-    'st.saveCancelled': 'result not saved: cancelled',
-    'st.bridgeErr': 'bridge error: ',
-    'st.coreErr': 'failed to load core code: ',
-    'st.wrongPw': 'wrong password or corrupted data',
-    'st.done': 'done in ',
-  },
-  ru: {
-    'boot.loading': 'загрузка ядра Malbolge VM…',
-    'boot.failed': 'Мост UI не отвечает. Перезапустите приложение или нажмите «Повторить».',
-    'boot.retry': 'ПОВТОРИТЬ',
-    'app.sub': '// криптоядро на языке Malbolge исполняется в встроенной VM',
-    'app.core': 'ПОКАЗАТЬ КОД ЯДРА MALBOLGE',
-    'tab.text': 'ТЕКСТ', 'tab.files': 'ФАЙЛЫ',
-    'text.input': 'ВВОД // ОТКРЫТЫЙ ТЕКСТ', 'text.output': 'РЕЗУЛЬТАТ // BASE64',
-    'ph.input': 'введите текст…', 'ph.output': 'результат появится здесь',
-    'ph.key': 'секретный ключ',
-    'common.key': 'КЛЮЧ / ПАРОЛЬ', 'common.copy': 'КОПИРОВАТЬ',
-    'common.cancel': 'СТОП',
-    'text.encrypt': '▶ ЗАШИФРОВАТЬ', 'text.decrypt': '◀ РАСШИФРОВАТЬ',
-    'files.drop': 'перетащите файл сюда<br>или',
-    'files.pick': 'ВЫБРАТЬ ФАЙЛ',
-    'files.hint': 'любой тип · шифруется блоками по 512 байт через VM Malbolge',
-    'files.encrypt': '🔒 ЗАШИФРОВАТЬ ФАЙЛ', 'files.decrypt': '🔓 РАСШИФРОВАТЬ ФАЙЛ',
-    'files.save': '💾 СОХРАНИТЬ РЕЗУЛЬТАТ',
-    'vm.cycles': 'ТРОИЧНЫЕ ЦИКЛЫ', 'vm.op': 'СЛЕД. ОП',
-    'modal.title': 'ядро шифрования на Malbolge',
-    'st.ready': 'готово_',
-    'st.fileReady': 'файловый режим готов_',
-    'st.needKey': 'ошибка: введите ключ', 'st.needText': 'ошибка: введите текст',
-    'st.needPayload': 'ошибка: вставьте payload', 'st.needFile': 'ошибка: выберите файл',
-    'st.vmRun': 'VM исполняет троичный цикл…',
-    'st.vmFile': 'VM шифрует блоки через Malbolge…',
-    'st.reading': 'чтение файла…',
-    'st.encrypted': 'зашифровано', 'st.decrypted': 'расшифровано',
-    'st.mtsc': 'симметричный поток MTSC-1 через VM Malbolge',
-    'st.copied': 'результат скопирован_',
-    'st.chosen': 'выбран файл: ',
-    'st.cancelled': 'отменено пользователем',
-    'st.savedTo': 'сохранено: ',
-    'st.saveCancelled': 'результат не сохранён: отмена',
-    'st.bridgeErr': 'ошибка моста: ',
-    'st.coreErr': 'не удалось загрузить код ядра: ',
-    'st.wrongPw': 'неверный пароль или данные повреждены',
-    'st.done': 'готово за ',
-  },
-};
+/* ---------------- i18n ----------------
+ * Translation tables live in ui/i18n.js (window.MLC_I18N).
+ */
+const I18N = window.MLC_I18N || { en: {}, ru: {} };
 let LANG = 'en';
 try {
   LANG = localStorage.getItem('mlc-lang') ||
@@ -174,7 +97,7 @@ async function boot() {
   $('boot-retry').classList.add('hidden');
   $('boot-msg').textContent = t('boot.loading');
   const t0 = Date.now();
-  while (Date.now() - t0 < 10000) {
+  while (Date.now() - t0 < 30000) {
     try {
       if (getApi() && typeof getApi().app_version === 'function') {
         const v = await getApi().app_version();
@@ -193,7 +116,23 @@ async function boot() {
   $('boot').classList.add('hidden');
 }
 
-/* ---------------- core code viewer ---------------- */
+/* ---------------- VM activity log ---------------- */
+const vmLog = {
+  runs: 0,
+  lastPct: {},
+  push(text, cls) {
+    const el = $('vm-log');
+    const line = document.createElement('div');
+    line.className = 'vl' + (cls ? ' ' + cls : '');
+    line.textContent = text;
+    el.appendChild(line);
+    while (el.children.length > 80) el.removeChild(el.firstChild);
+    el.scrollTop = el.scrollHeight;
+  },
+  idle() { this.push(t('vm.idle')); },
+};
+
+/* ---------------- core code viewer (modal) ---------------- */
 function renderCode(el, src) {
   // dim the nop-soup, light up the working ops
   el.innerHTML = src.replace(/[<]/g, '&lt;').replace(/[>]/g, '&gt;')
@@ -204,12 +143,13 @@ async function loadCore() {
   try {
     const src = await callApi('core_source');
     if (!src) throw new Error('empty core');
-    renderCode($('vm-code'), src);
     renderCode($('modal-code'), src);
+    const chars = fmt(src.replace(/\n/g, '').length);
+    vmLog.push(`[${t('vm.coreLoaded')}] cipher_core.mal · ${chars} chars · block 512 B`, 'sys');
+    vmLog.idle();
   } catch (e) {
-    const msg = t('st.coreErr') + e.message;
-    $('vm-code').textContent = msg;
-    $('modal-code').textContent = msg;
+    $('modal-code').textContent = t('st.coreErr') + e.message;
+    vmLog.push(t('st.coreErr') + e.message, 'warn');
   }
 }
 
@@ -239,6 +179,12 @@ function pushStats(st) {
   $('m-c').textContent = fmt(st.c ?? 0);
   $('m-d').textContent = fmt(st.d ?? 0);
   $('m-op').textContent = st.last_op || '—';
+  vmLog.runs += 1;
+  vmLog.push(
+    `${t('vm.run')} #${vmLog.runs} · ${fmt(st.steps || 0)} ${t('vm.cyc')} · ` +
+    `${t('vm.outB')} ${fmt((st.op_counts || {}).out || 0)} ${t('vm.unit')} · ` +
+    `A ${fmt(st.a ?? 0)} / C ${fmt(st.c ?? 0)} / D ${fmt(st.d ?? 0)} · ` +
+    `op ${st.last_op || '—'}`, 'ok');
 }
 window.addEventListener('mlc', e => {
   const { event, data } = e.detail || {};
@@ -251,6 +197,12 @@ window.addEventListener('mlc', e => {
     const which = data.label === 'file' ? 'file' : 'text';
     if ($('p-' + which).classList.contains('hidden')) progressShow(which, data.label);
     progressUpdate(which, data.pct || 0);
+    // log 10% milestones only, so the console stays readable
+    const pct = Math.floor((data.pct || 0) / 10) * 10;
+    if (vmLog.lastPct[which] !== pct && pct > 0 && pct < 100) {
+      vmLog.lastPct[which] = pct;
+      vmLog.push(`${which} · ${pct}%`);
+    }
   }
 });
 
@@ -298,9 +250,14 @@ $('btn-copy').addEventListener('click', () => {
   navigator.clipboard.writeText($('out').value)
     .then(() => setStatus('text-status', 'st.copied', 'ok'));
 });
-$('key-eye').addEventListener('click', () => {
-  $('key').type = $('key').type === 'password' ? 'text' : 'password';
-});
+function bindEye(btnId, inputId) {
+  $(btnId).addEventListener('click', () => {
+    const el = $(inputId);
+    el.type = el.type === 'password' ? 'text' : 'password';
+  });
+}
+bindEye('key-eye', 'key');
+bindEye('key-eye-f', 'key-f');
 
 /* ---------------- files tab ---------------- */
 let picked = null;        // path chosen through the dialog

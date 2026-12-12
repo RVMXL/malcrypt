@@ -124,10 +124,28 @@ button:disabled { opacity: .4; cursor: wait; }
 .dz-icon { font-size: 26px; color: var(--cyan); }
 .dz-hint { font-size: 10px; }
 
+/* ---------- themed scrollbars ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #1d2c3d transparent;
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--panel2); }
+::-webkit-scrollbar-thumb {
+  background: #1d2c3d;
+  border: 2px solid var(--panel2);
+  border-radius: 1px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--cyan);
+  box-shadow: 0 0 8px rgba(0, 240, 255, .45);
+}
+::-webkit-scrollbar-corner { background: var(--panel2); }
+
 /* live vm */
 .live {
   border: 1px solid var(--line); background: var(--panel);
-  height: 190px; display: flex; flex-direction: column;
+  height: 200px; display: flex; flex-direction: column;
 }
 .live-head {
   padding: 6px 10px; border-bottom: 1px solid var(--line);
@@ -139,13 +157,15 @@ button:disabled { opacity: .4; cursor: wait; }
 @keyframes pulse { 50% { opacity: .4; } }
 
 .live-body { display: flex; flex: 1; min-height: 0; }
-.vm-code {
+.vm-log {
   flex: 1; overflow: auto; padding: 8px 10px;
-  color: var(--dim); font-size: 11px; line-height: 1.35;
-  white-space: pre-wrap; word-break: break-all;
+  font-size: 11px; line-height: 1.5;
   border-right: 1px solid var(--line);
 }
-.vm-code .hl { color: var(--cyan); }
+.vl { white-space: pre-wrap; word-break: break-all; color: var(--dim); }
+.vl.sys { color: var(--cyan); text-shadow: 0 0 6px rgba(0,240,255,.3); }
+.vl.ok { color: var(--green); text-shadow: 0 0 6px rgba(57,255,139,.3); }
+.vl.warn { color: var(--amber); }
 .vm-meters {
   width: 240px; padding: 8px 12px;
   display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px;
@@ -191,6 +211,13 @@ button:disabled { opacity: .4; cursor: wait; }
 .boot-logo { font-size: 34px; letter-spacing: 8px; }
 .boot-msg { color: var(--dim); font-size: 12px; letter-spacing: 1px; }
 .boot-msg::after { content: '▌'; color: var(--cyan); animation: pulse 1s infinite; }
+.boot-note {
+  color: rgba(255, 184, 0, .78);
+  font-size: 11px; letter-spacing: .4px;
+  max-width: 480px; line-height: 1.7;
+  border: 1px solid rgba(255, 184, 0, .25);
+  padding: 8px 14px;
+}
 
 /* ---------- language switch ---------- */
 .langbox { display: flex; gap: 4px; }

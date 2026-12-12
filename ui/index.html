@@ -13,6 +13,7 @@
   <div class="boot-box">
     <div class="glitch boot-logo" data-text="MALCRYPT">MALCRYPT</div>
     <div id="boot-msg" class="boot-msg" data-i18n="boot.loading">initializing VM core…</div>
+    <div class="boot-note" data-i18n="boot.slow">startup may take 10–15 s</div>
     <button id="boot-retry" class="neon hidden" data-i18n="boot.retry">RETRY</button>
   </div>
 </div>
@@ -20,7 +21,7 @@
 <header>
   <div class="logo">
     <span class="glitch" data-text="MALCRYPT">MALCRYPT</span>
-    <span class="ver" id="ver">v1.1.0</span>
+    <span class="ver" id="ver">v1.1.1</span>
   </div>
   <div class="sub" data-i18n="app.sub">// Malbolge cipher core executed inside an embedded VM</div>
   <div class="langbox">
@@ -80,6 +81,7 @@
       <div class="keybox">
         <label data-i18n="common.key">KEY / PASSWORD</label>
         <input id="key-f" type="password" data-i18n-ph="ph.key" placeholder="secret key">
+        <button id="key-eye-f" class="ghost" title="show/hide">👁</button>
       </div>
       <button id="btn-fenc" class="neon" data-i18n="files.encrypt">🔒 ENCRYPT FILE</button>
       <button id="btn-fdec" class="neon mag" data-i18n="files.decrypt">🔓 DECRYPT FILE</button>
@@ -100,7 +102,7 @@
       <span class="live-dot" id="live-dot"></span>
     </div>
     <div class="live-body">
-      <pre id="vm-code" class="vm-code"></pre>
+      <div id="vm-log" class="vm-log"></div>
       <div class="vm-meters">
         <div class="meter big"><span class="m-label" data-i18n="vm.cycles">TERNARY CYCLES</span><span id="m-cycles" class="m-val">0</span></div>
         <div class="meter"><span class="m-label">CRZ</span><span id="m-crz" class="m-val">0</span></div>
@@ -126,6 +128,7 @@
   </div>
 </div>
 
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
