@@ -1,6 +1,6 @@
 # MalCrypt
 
-<p align="right"><img src="icons/malcrypt.png" alt="Иконка MalCrypt" width="110"></p>
+<p align="center"><img src="icons/malcrypt.png" alt="Иконка MalCrypt" width="110"></p>
 
 [English](README.md) | Русский
 
