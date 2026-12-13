@@ -10,9 +10,7 @@ A packaging and polish release driven by real-usage feedback; the crypto and the
 
 - All platforms: **Fixed: the elapsed-seconds counter could tick forever after a finished operation.** A late progress event arriving from the UI bridge after completion restarted the timer with nobody left to stop it. Late events are now ignored once an operation is finished, and a new operation can no longer inherit a live interval.
 - All platforms: **App icon.** A neon "M" glitch on the terminal-dark tile, in the social-preview style; `icons/malcrypt.png/.ico/.icns`, embedded into the Windows and macOS builds, PNG on Linux.
-- All platforms: **Third-party notices.** `THIRD-PARTY-NOTICES.md` / `.ru.md` list every distributed component and license: pywebview (BSD-3-Clause), PyInstaller (GPL-2.0+ with bootloader exception), CPython (PSF-2.0), the public-domain 1998 Malbolge reference interpreter and build-time tools; linked from the READMEs.
 - All platforms: **Boot-screen wording.** The slow-start note no longer says "first launch" — any launch may take 10–15 s; a transient "not responding" window is normal.
-- Releases: **Fixed: the "Русский" link in release notes led to a 404.** Relative doc links are absolutized when the release body is composed, and the bodies of already-published releases were patched.
 
 ## [1.1.1] — 2026-12-13
 
@@ -38,7 +36,6 @@ The "it actually works" release: fixes the frozen interface of 1.0.0, hardens th
 - All platforms: **Files tab reworked.** Drag-and-drop now only selects the file (with a name chip); encrypt/decrypt run on explicit button press, and dropped files save through a save dialog. Decryption no longer overwrites the pasted payload in the text tab.
 - All platforms: **Crash diagnostics.** In windowed builds, startup failures are written to `malcrypt_crash.log` in the temp directory and reported in a native message box instead of dying silently; `--version` added to the CLI.
 - Windows: first-launch freeze reduced by bundling the core into the package (embedded fallback + `--add-data`) and by initializing multiprocessing correctly under PyInstaller (`freeze_support`).
-- CI: 30 VM/engine tests (was 19), including Unicode/Cyrillic roundtrips, wrong-password detection, watchdog, cancellation, v1 containers and the parallel path.
 
 ## [1.0.0] — 2026-12-13
 
@@ -48,4 +45,4 @@ The first release: a text & file encryptor with a cryptographic core written in 
 - All platforms: **MTSC-1 stream cipher.** For every 512-byte block the VM receives the salt, the SHA-256 of the key and the block counter, and emits the keystream in an `out_i = crz(out_{i-1}, cell)` chain. Changing the key, salt or block counter changes the keystream completely (verified on the VM). The `.mlb` container carries the salt and a crc32 of the plaintext; wrong keys are detected.
 - All platforms: **Terminal interface.** Text and Files tabs (drag-and-drop), a "Show Malbolge core code" button, and a Live Malbolge VM widget with the ternary cycle counter, crz/in/out operations and A/C/D registers.
 - All platforms: **CLI and self-test.** `--cli encrypt/decrypt`, `--selftest` (roundtrip on Russian/English/Unicode/binary data, wrong-key detection), `--show-core`.
-- Build: CI with VM and engine tests (19), release binaries (Windows/Linux/macOS) built via PyInstaller in GitHub Actions.
+- All platforms: prebuilt release binaries for Windows, Linux and macOS.

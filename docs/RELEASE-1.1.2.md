@@ -1,4 +1,4 @@
-# MalCrypt 1.1.2 — app icon, elapsed-timer fix, third-party notices
+# MalCrypt 1.1.2 — app icon, elapsed-timer fix
 
 English | [Русский](RELEASE-1.1.2.ru.md)
 
