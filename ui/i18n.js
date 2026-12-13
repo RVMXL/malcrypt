@@ -44,7 +44,7 @@ window.MLC_I18N = {
     'st.saveCancelled': 'result not saved: cancelled',
     'st.bridgeErr': 'bridge error: ',
     'st.coreErr': 'failed to load core code: ',
-    'st.wrongPw': 'wrong password or corrupted data',
+    'st.wrongPw': 'wrong password — or the container is damaged (truncated in transfer/sync)',
     'st.done': 'done in ',
   },
   ru: {
@@ -88,7 +88,7 @@ window.MLC_I18N = {
     'st.saveCancelled': 'результат не сохранён: отмена',
     'st.bridgeErr': 'ошибка моста: ',
     'st.coreErr': 'не удалось загрузить код ядра: ',
-    'st.wrongPw': 'неверный пароль или данные повреждены',
+    'st.wrongPw': 'неверный пароль — или контейнер повреждён (обрыв при передаче/синхронизации)',
     'st.done': 'готово за ',
   },
 };

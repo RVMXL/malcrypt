@@ -22,7 +22,20 @@ from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
 
-APP_VERSION = "1.1.3"
+APP_VERSION = "1.1.4"
+
+
+def _unique_dst(dst: Path) -> Path:
+    """GUI decrypt derives the output name automatically; if it already
+    exists, write next to it as "name (1).ext" instead of overwriting."""
+    if not dst.exists():
+        return dst
+    k = 1
+    while True:
+        cand = dst.with_name(f"{dst.stem} ({k}){dst.suffix}")
+        if not cand.exists():
+            return cand
+        k += 1
 
 
 class MalCryptApi:
@@ -31,7 +44,10 @@ class MalCryptApi:
     def __init__(self):
         self.eng = MalCryptEngine()
         self.window = None
-        self._cancel = threading.Event()
+        # one event per tab: STOP on the text tab must never kill a file
+        # operation running in parallel on the files tab (and vice versa)
+        self._cancel_text = threading.Event()
+        self._cancel_file = threading.Event()
 
     # ------------------------------------------------------------- plumbing
     def _push(self, event: str, data: dict) -> None:
@@ -79,25 +95,37 @@ class MalCryptApi:
         return APP_VERSION
 
     def cancel(self) -> dict:
-        self._cancel.set()
+        """Compatibility: stop whatever is running on both tabs."""
+        self._cancel_text.set()
+        self._cancel_file.set()
         return {"ok": True}
 
-    def _finish(self, res: dict) -> dict:
+    def cancel_text(self) -> dict:
+        self._cancel_text.set()
+        return {"ok": True}
+
+    def cancel_file(self) -> dict:
+        self._cancel_file.set()
+        return {"ok": True}
+
+    def _finish(self, ev: threading.Event, res: dict) -> dict:
         """Send a final 100% progress frame so the UI bar always completes."""
         if res.get("ok"):
             self._push("progress", {"done": 1, "total": 1, "pct": 100})
-        self._cancel.clear()
+        ev.clear()
         return res
 
     def encrypt_text(self, text: str, key: str) -> dict:
-        return self._finish(self._wrap(self.eng.encrypt_text, text, key,
+        return self._finish(self._cancel_text,
+                            self._wrap(self.eng.encrypt_text, text, key,
                                        self._step, self._progress_factory("text"),
-                                       self._cancel))
+                                       self._cancel_text))
 
     def decrypt_text(self, text: str, key: str) -> dict:
-        return self._finish(self._wrap(self.eng.decrypt_text, text, key,
+        return self._finish(self._cancel_text,
+                            self._wrap(self.eng.decrypt_text, text, key,
                                        self._step, self._progress_factory("text"),
-                                       self._cancel))
+                                       self._cancel_text))
 
     def core_source(self) -> str:
         return self.eng.core_source
@@ -133,22 +161,24 @@ class MalCryptApi:
 
         def work():
             n = self.eng.encrypt_file(str(src), str(dst), key, self._step,
-                                      self._progress_factory("file"), self._cancel)
+                                      self._progress_factory("file"),
+                                      self._cancel_file)
             return {"out": str(dst), "bytes": n}
 
-        return self._finish(self._wrap(work))
+        return self._finish(self._cancel_file, self._wrap(work))
 
     def decrypt_file(self, path: str, key: str) -> dict:
         src = Path(path)
         name = src.name[:-4] if src.name.endswith(".mlb") else src.name + ".out"
-        dst = src.with_name(name)
+        dst = _unique_dst(src.with_name(name))
 
         def work():
             n = self.eng.decrypt_file(str(src), str(dst), key, self._step,
-                                      self._progress_factory("file"), self._cancel)
+                                      self._progress_factory("file"),
+                                      self._cancel_file)
             return {"out": str(dst), "bytes": n}
 
-        return self._finish(self._wrap(work))
+        return self._finish(self._cancel_file, self._wrap(work))
 
     def encrypt_bytes(self, name: str, b64data: str, key: str) -> dict:
         data = base64.b64decode(b64data)
@@ -156,11 +186,11 @@ class MalCryptApi:
         def work():
             box = self.eng.encrypt_bytes(data, key, self._step,
                                          self._progress_factory("file"),
-                                         self._cancel)
+                                         self._cancel_file)
             return {"out_b64": base64.b64encode(box).decode("ascii"),
                     "out_name": name + ".mlb", "bytes": len(data)}
 
-        return self._finish(self._wrap(work))
+        return self._finish(self._cancel_file, self._wrap(work))
 
     def decrypt_bytes(self, name: str, b64data: str, key: str) -> dict:
         box = base64.b64decode(b64data)
@@ -168,12 +198,12 @@ class MalCryptApi:
         def work():
             data = self.eng.decrypt_bytes(box, key, self._step,
                                           self._progress_factory("file"),
-                                          self._cancel)
+                                          self._cancel_file)
             out_name = name[:-4] if name.endswith(".mlb") else name + ".out"
             return {"out_b64": base64.b64encode(data).decode("ascii"),
                     "out_name": out_name, "bytes": len(data)}
 
-        return self._finish(self._wrap(work))
+        return self._finish(self._cancel_file, self._wrap(work))
 
     def save_bytes(self, name: str, b64data: str) -> dict:
         pick = self.pick_save(name)

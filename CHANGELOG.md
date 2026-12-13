@@ -4,6 +4,15 @@ English | [Русский](CHANGELOG.ru.md)
 
 All notable changes to MalCrypt are documented here; the order is reverse-chronological, and the version date is the date of the release commit in git.
 
+## [1.1.4] — 2026-12-13
+
+A data-safety round around the file flow; the crypto, the container format and the CLI are untouched.
+
+- All platforms: **Fixed: STOP on one tab cancelled an operation running on the other tab.** The text and files tabs shared a single cancellation event, so pressing STOP on the text tab silently killed a long file operation (and vice versa). Each tab now has its own event.
+- All platforms: **Fixed: decrypting no longer silently overwrites an existing file.** When the auto-derived output name already exists, the result is written next to it as "name (1).ext" instead of replacing it.
+- All platforms: **Written files are verified.** Encrypted containers and decrypted results are fsynced and read back after writing; an incompletely persisted file (cloud sync, removable drive, abrupt shutdown) is now caught immediately with an explicit message instead of surfacing later as a decryption failure.
+- All platforms: **The wrong-password message names the second suspect.** Any damage to an `.mlb` container (truncation in transfer/sync, a flipped bit) produces exactly the same error as a wrong password. The message now reads "wrong password — or the container is damaged (truncated in transfer/sync)".
+
 ## [1.1.3] — 2026-12-13
 
 Container authentication release; the keystream pipeline and the Malbolge core are untouched.

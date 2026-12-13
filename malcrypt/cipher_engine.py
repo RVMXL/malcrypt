@@ -384,6 +384,32 @@ class MalCryptEngine:
                                   cancel_event).decode("utf-8")
 
     # ------------------------------------------------------------ file API
+    @staticmethod
+    def _write_verified(dst: Path, data: bytes) -> None:
+        """Write, fsync and read the file back.
+
+        A container must survive the gap between "encrypted OK" on screen
+        and the moment it gets decrypted: cloud-sync clients, removable
+        drives and abrupt shutdowns can persist a file incompletely, and a
+        damaged container later reports as "wrong password or corrupted
+        data".  Reading the file back right after the write turns that
+        silent, delayed failure into an immediate, explicit one.
+        """
+        dst = Path(dst)
+        with open(dst, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if dst.read_bytes() != data:
+            try:
+                dst.unlink()
+            except OSError:                               # pragma: no cover
+                pass
+            raise CipherError(
+                "written file failed read-back verification - the disk or "
+                "a sync client stored it incompletely; the target was "
+                "removed, please repeat the operation")
+
     def encrypt_file(self, src: str, dst: str, password: str,
                      on_step: Optional[Callable[[dict], None]] = None,
                      on_progress: Optional[Callable[[int, int], None]] = None,
@@ -391,7 +417,7 @@ class MalCryptEngine:
         data = Path(src).read_bytes()
         box = self.encrypt_bytes(data, password,
                                  on_step, on_progress, cancel_event)
-        Path(dst).write_bytes(box)
+        self._write_verified(Path(dst), box)
         return len(data)
 
     def decrypt_file(self, src: str, dst: str, password: str,
@@ -401,7 +427,7 @@ class MalCryptEngine:
         box = Path(src).read_bytes()
         data = self.decrypt_bytes(box, password,
                                   on_step, on_progress, cancel_event)
-        Path(dst).write_bytes(data)
+        self._write_verified(Path(dst), data)
         return len(data)
 
     def core_info(self) -> dict:

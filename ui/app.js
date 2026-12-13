@@ -257,7 +257,7 @@ async function doText(mode) {
 $('btn-enc').addEventListener('click', () => doText('encrypt'));
 $('btn-dec').addEventListener('click', () => doText('decrypt'));
 $('btn-cancel-t').addEventListener('click', async () => {
-  try { await callApi('cancel'); } catch (e) { /* ignore */ }
+  try { await callApi('cancel_text'); } catch (e) { /* ignore */ }
 });
 $('btn-copy').addEventListener('click', () => {
   navigator.clipboard.writeText($('out').value)
@@ -337,7 +337,7 @@ $('btn-pick').addEventListener('click', async () => {
 $('btn-fdec').addEventListener('click', () => doFile('decrypt'));
 $('btn-fenc').addEventListener('click', () => doFile('encrypt'));
 $('btn-cancel-f').addEventListener('click', async () => {
-  try { await callApi('cancel'); } catch (e) { /* ignore */ }
+  try { await callApi('cancel_file'); } catch (e) { /* ignore */ }
 });
 
 /* drag & drop = choose the file; user presses encrypt/decrypt after */
