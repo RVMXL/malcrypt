@@ -177,12 +177,13 @@ def test_multiblock_pool_roundtrip(engine, monkeypatch):
 
 
 def test_wrong_password_short_messages(engine):
-    """Short texts must NEVER decrypt under a wrong password (v2 framing).
+    """Short texts must NEVER decrypt under a wrong password.
 
     Regression: v1 XORed plaintexts against the *first* VM output bytes,
     which barely depend on the key - some wrong-password attempts on short
-    texts silently succeeded.  v2 uses the tail of the 512-byte output
-    plus a plaintext prefix plus crc32.
+    texts silently succeeded.  v2 used the tail of the 512-byte output
+    plus a plaintext prefix plus crc32; since 1.1.3 (v3) the HMAC-SHA256
+    tag makes the rejection deterministic.
     """
     import os
     for i in range(25):
@@ -193,10 +194,53 @@ def test_wrong_password_short_messages(engine):
                 engine.decrypt_text(box, bad)
 
 
-def test_v2_framing_prefix(engine):
-    """v2 plaintexts are framed; decrypt strips the prefix transparently."""
-    from malcrypt.cipher_engine import PREFIX
+def test_framing_prefix(engine):
+    """v2+ plaintexts are framed; decrypt strips the prefix transparently."""
+    from malcrypt.cipher_engine import PREFIX, VERSION
     box = engine.encrypt_bytes(b"tiny", "pw")
-    assert box[4] == 2
+    assert box[4] == VERSION
     assert engine.decrypt_bytes(box, "pw") == b"tiny"
     assert PREFIX != b"" and len(PREFIX) == 6
+
+
+# ------------------------------------------------- 1.1.3 additions
+
+def test_v3_tag_authenticates(engine):
+    """v3 containers carry an HMAC-SHA256 tag; the body stays v2-compatible."""
+    import struct
+    from malcrypt.cipher_engine import HEADER, TAG_LEN
+    box = engine.encrypt_bytes(b"authenticated", "pw")
+    assert len(box) >= HEADER + TAG_LEN
+    v2 = box[:4] + struct.pack("<B", 2) + box[5:-TAG_LEN]
+    assert engine.decrypt_bytes(v2, "pw") == b"authenticated"
+
+
+def test_v3_wrong_password_rejected_deterministically(engine):
+    """Same container, many wrong passwords: rejection must never slip."""
+    box = engine.encrypt_text("tiny", "right")
+    for bad in ("wrong", "", "Wrong", "rignt", "password", "1234"):
+        for _ in range(5):
+            with pytest.raises(CipherError):
+                engine.decrypt_text(box, bad)
+
+
+def test_v3_wrong_password_skips_vm(engine, monkeypatch):
+    """A wrong password must fail on the tag - before any VM run."""
+    box = engine.encrypt_bytes(b"secret", "pw")
+    calls = []
+    monkeypatch.setattr(engine, "keystream",
+                        lambda *a, **k: calls.append(1))
+    with pytest.raises(CipherError):
+        engine.decrypt_bytes(box, "wrong")
+    assert calls == []
+
+
+def test_v3_tampering_detected(engine):
+    """Any flipped bit in header, body or tag must break authentication."""
+    from malcrypt.cipher_engine import HEADER, TAG_LEN
+    base = engine.encrypt_bytes(b"integrity matters", "pw")
+    for pos in (10, HEADER, len(base) - TAG_LEN // 2, len(base) - 1):
+        box = bytearray(base)
+        box[pos] ^= 0x01
+        with pytest.raises(CipherError, match="authentication"):
+            engine.decrypt_bytes(bytes(box), "pw")

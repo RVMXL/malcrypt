@@ -4,6 +4,12 @@ English | [Русский](CHANGELOG.ru.md)
 
 All notable changes to MalCrypt are documented here; the order is reverse-chronological, and the version date is the date of the release commit in git.
 
+## [1.1.3] — 2026-12-13
+
+Container authentication release; the keystream pipeline and the Malbolge core are untouched.
+
+- All platforms: **Fixed: a wrong password could silently "decrypt" short messages to garbage (~0.07 % of attempts).** Wrong-password detection rested on framing-prefix + crc32 heuristics, while the VM keystream changes only in a few bits when the key changes. Container **v3** now authenticates the entire container (header + ciphertext) with an **HMAC-SHA256** tag derived from the same PBKDF2 seed: any wrong password or tampering is rejected deterministically — and instantly, before the Malbolge VM even starts, so a mistyped password no longer burns a full VM run. Old v1 and v2 containers remain fully readable.
+
 ## [1.1.2] — 2026-12-13
 
 A packaging and polish release driven by real-usage feedback; the crypto and the container format are untouched.

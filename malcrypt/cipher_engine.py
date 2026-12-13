@@ -8,11 +8,13 @@ Container format (``.mlb`` file / base64 payload for text)::
 
     offset  size  field
     0       4     magic  b"MLBC"
-    4       1     version (1 = v1.0.0 legacy, 2 = PBKDF2 seed + framed payload)
+    4       1     version (1 = legacy, 2 = PBKDF2 seed + framed payload,
+                          3 = v2 + HMAC-SHA256 authentication tag)
     5       1     flags   = 0
     6       16    salt (random per message)
     22      4     crc32 of the plaintext (little endian)
     26      ...   ciphertext blocks
+    end     32    HMAC-SHA256 tag over header+ciphertext (v3 only)
 
 Keystream per block: the VM is fed
 
@@ -23,15 +25,21 @@ where ``kdf`` derives from the password (see ``_derive_kdf``) and
 aligned against the plaintext block.  Every byte transform except the final
 XOR happens inside the Malbolge machine.
 
-Wrong-password detection (1.1.0): the forged core's first output bytes
-depend only weakly on the absorbed key, so v1's head-aligned XOR could
-sometimes reproduce short plaintexts under a wrong password.  v2 therefore
+Wrong-password detection: the forged core's first output bytes depend only
+weakly on the absorbed key, so v1's head-aligned XOR could sometimes
+reproduce short plaintexts under a wrong password.  v2 therefore
   * XORs each block against the TAIL of the 512-byte VM output (all 864
     input bytes have been absorbed by then),
   * frames the plaintext with a fixed 6-byte prefix (``PREFIX``) that is
     checked before the CRC, and
   * keeps the crc32 check.
-A wrong password must now collide on all three layers to pass.
+Those layers are still probabilistic: keystream differences are sparse, so
+on short texts a wrong password could rarely slip past prefix+crc32.
+v3 (1.1.3) closes this with a real authenticator - Encrypt-then-MAC: the
+whole header+ciphertext is covered by an HMAC-SHA256 tag whose key derives
+from the same PBKDF2 seed, so a wrong password (or any tampering) is
+rejected deterministically and instantly, BEFORE the VM runs.  v1/v2
+containers remain readable.
 
 Robustness (added in 1.1.0):
   * every VM run is bounded by ``MAX_STEPS`` (normal run ~10k steps), so a
@@ -47,6 +55,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import os
 import struct
 from pathlib import Path
@@ -55,8 +64,10 @@ from typing import Callable, Optional
 from .malbolge_vm import MalbolgeVM, MalbolgeError
 
 MAGIC = b"MLBC"
-VERSION = 2                      # containers written by this engine
+VERSION = 3                      # containers written by this engine
 HEADER = 26                      # magic + ver + flags + salt + crc32
+TAG_LEN = 32                     # HMAC-SHA256 authentication tag (v3)
+MAC_LABEL = b"MLBC3-MAC"         # domain separation for the tag key
 BLOCK = 512                      # keystream bytes per VM run
 GROUPS = 96                      # [kdf, salt, ctr] groups per absorb sweep
 SWEEPS = 3                       # absorb sweeps (must match the forged core)
@@ -96,9 +107,14 @@ def _derive_kdf(version: int, password: str, salt: bytes) -> bytes:
     pw = password.encode("utf-8")
     if version == 1:
         return hashlib.sha256(pw).digest()
-    if version == 2:
+    if version in (2, 3):
         return hashlib.pbkdf2_hmac("sha256", pw, salt, PBKDF2_ITERS)
     raise CipherError(f"unsupported container version {version}")
+
+
+def _mac_key(kdf: bytes) -> bytes:
+    """HMAC key for the v3 tag, derived from the same PBKDF2 seed."""
+    return hmac.new(kdf, MAC_LABEL, hashlib.sha256).digest()
 
 
 # --------------------------------------------------------------- vm workers
@@ -291,8 +307,11 @@ class MalCryptEngine:
         keys = self._run_blocks(sizes, salt, kdf, VERSION,
                                 on_step, on_progress, cancel_event)
         body = b"".join(self._xor(c, ks) for c, ks in zip(chunks, keys))
-        return (MAGIC + struct.pack("<BB", VERSION, 0) + salt
-                + struct.pack("<I", crc) + body)
+        header = (MAGIC + struct.pack("<BB", VERSION, 0) + salt
+                  + struct.pack("<I", crc))
+        tag = hmac.new(_mac_key(kdf), header + body,
+                       hashlib.sha256).digest()
+        return header + body + tag
 
     def decrypt_bytes(self, container: bytes, password: str,
                       on_step: Optional[Callable[[dict], None]] = None,
@@ -303,12 +322,25 @@ class MalCryptEngine:
         if container[:4] != MAGIC:
             raise CipherError("not a MalCrypt container")
         ver, flags = struct.unpack("<BB", container[4:6])
-        if ver not in (1, 2):
+        if ver not in (1, 2, 3):
             raise CipherError(f"unsupported container version {ver}")
+        if ver >= 3 and len(container) < HEADER + TAG_LEN:
+            raise CipherError("container too short (missing "
+                              "authentication tag)")
         salt = container[6:22]
         (crc,) = struct.unpack("<I", container[22:26])
-        body = container[26:]
+        if ver >= 3:
+            tag = container[-TAG_LEN:]
+            body = container[26:-TAG_LEN]
+        else:
+            body = container[26:]
         kdf = _derive_kdf(ver, password, salt)
+        if ver >= 3:                     # Encrypt-then-MAC: verify first
+            expected = hmac.new(_mac_key(kdf), container[:HEADER] + body,
+                                hashlib.sha256).digest()
+            if not hmac.compare_digest(expected, tag):
+                raise CipherError("wrong password or corrupted data "
+                                  "(authentication failed)")
         n_blocks = (len(body) + BLOCK - 1) // BLOCK or 1
         sizes = [BLOCK] * n_blocks
         sizes[-1] = len(body) - (n_blocks - 1) * BLOCK

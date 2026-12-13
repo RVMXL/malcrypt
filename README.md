@@ -19,7 +19,7 @@ A desktop text & file encryptor whose cryptographic core is written in the esote
 
 - **`malcrypt/malbolge_vm.py`** — a full Malbolge interpreter per Ben Olmstead's 1998 specification: ternary memory of 59049 words, A/C/D registers, the `xlat1`/`xlat2` tables, the ternary **crz** operation, instruction self-encryption after execution. Verified against the canonical programs (Hello world, cat).
 - **`malcrypt/data/cipher_core.mal`** — the real Malbolge cipher core, synthesized by the `tools/forge_malbolge.py` tool: reads bytes via `/`, mixes them through the non-linear ternary **crz** operation, emits the keystream via `<`. An embedded copy ships inside the Python package, so the frozen executable always finds its core.
-- **`malcrypt/cipher_engine.py`** — the MTSC-1 stream cipher: the VM keystream is XORed onto the data; the `.mlb` container carries the salt, the format version and a checksum.
+- **`malcrypt/cipher_engine.py`** — the MTSC-1 stream cipher: the VM keystream is XORed onto the data; the `.mlb` container carries the salt, the format version, a checksum and (v3) an HMAC-SHA256 authentication tag.
 
 ## MTSC-1 scheme
 
@@ -31,7 +31,7 @@ The key seed is derived from the password with PBKDF2-HMAC-SHA256 (120,000 itera
 
 The bytes are mixed by the crz operation in the ternary memory region, then the VM emits 512 keystream bytes in a `out_i = crz(out_{i-1}, cell)` chain. Each data block is XORed against the **tail** of that 512-byte output, where all absorbed input has diffused into the machine state. Decryption is identical: same sequence → same keystream → XOR → original text. Roundtrip is proven by tests on Russian, English, mixed Unicode and binary data.
 
-Container `.mlb`: `MLBC` | version | flags | salt(16) | crc32 | ciphertext. Text mode encodes the same container in Base64. Wrong passwords are detected by three independent layers (v2 framing prefix, crc32, keystream mismatch). Containers written by 1.0.0 (version 1) remain decryptable.
+Container `.mlb`: `MLBC` | version | flags | salt(16) | crc32 | ciphertext | HMAC-SHA256 tag (version 3). Text mode encodes the same container in Base64. Version 3 authenticates the whole container with an HMAC-SHA256 tag derived from the password seed — a wrong password or any tampering is rejected deterministically, before the VM even runs. Version 2 falls back to the framed-plaintext + crc32 layers; containers written by 1.0.0 (version 1) remain decryptable.
 
 ## Running
 
