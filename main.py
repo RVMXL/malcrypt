@@ -22,7 +22,7 @@ from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
 
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 
 
 def _unique_dst(dst: Path) -> Path:
@@ -48,6 +48,58 @@ class MalCryptApi:
         # operation running in parallel on the files tab (and vice versa)
         self._cancel_text = threading.Event()
         self._cancel_file = threading.Event()
+        # VM initialization runs on its own thread (1.1.5): the window and
+        # the UI come up first, the Malbolge memory template (59049 words)
+        # is built in the background, and the console reports the status.
+        self._vm_done = threading.Event()    # set when init finished (ok/fail)
+        self._vm_error: str | None = None
+        self._vm_secs = 0.0
+
+    # -------------------------------------------------------- vm readiness
+    def vm_ready(self) -> bool:
+        """True once the VM finished initializing without an error."""
+        return self._vm_done.is_set() and self._vm_error is None
+
+    def vm_state(self) -> dict:
+        """Init status for the UI boot sequence."""
+        if not self._vm_done.is_set():
+            return {"state": "loading"}
+        if self._vm_error:
+            return {"state": "error", "error": self._vm_error}
+        return {"state": "ready", "secs": self._vm_secs}
+
+    def init_vm(self) -> None:
+        """Thread target: pre-build the VM memory template in background."""
+        t0 = time.monotonic()
+        try:
+            self.eng.warm_up()
+        except Exception as e:                                # noqa: BLE001
+            self._vm_error = f"{type(e).__name__}: {e}"
+            print(f"[malcrypt] VM failed to initialize: {self._vm_error}",
+                  file=sys.stderr)
+            self._push("vmstatus", {"state": "error", "error": self._vm_error})
+        else:
+            self._vm_secs = round(time.monotonic() - t0, 2)
+            print(f"[malcrypt] VM ready in {self._vm_secs}s")
+            self._push("vmstatus", {"state": "ready", "secs": self._vm_secs})
+        finally:
+            self._vm_done.set()
+
+    def _require_vm(self, timeout: float = 30.0) -> None:
+        """Wait for background VM init before an operation touches it."""
+        if not self._vm_done.wait(timeout):
+            raise CipherError("the VM is still initializing - please try "
+                              "again in a moment")
+        if self._vm_error:
+            raise CipherError(f"VM failed to initialize: {self._vm_error}")
+
+    def _vm_guard(self) -> dict | None:
+        """Error dict when the VM is not ready to run, else None to proceed."""
+        try:
+            self._require_vm()
+        except CipherError as e:
+            return {"ok": False, "error": str(e)}
+        return None
 
     # ------------------------------------------------------------- plumbing
     def _push(self, event: str, data: dict) -> None:
@@ -116,12 +168,18 @@ class MalCryptApi:
         return res
 
     def encrypt_text(self, text: str, key: str) -> dict:
+        guard = self._vm_guard()
+        if guard is not None:
+            return guard
         return self._finish(self._cancel_text,
                             self._wrap(self.eng.encrypt_text, text, key,
                                        self._step, self._progress_factory("text"),
                                        self._cancel_text))
 
     def decrypt_text(self, text: str, key: str) -> dict:
+        guard = self._vm_guard()
+        if guard is not None:
+            return guard
         return self._finish(self._cancel_text,
                             self._wrap(self.eng.decrypt_text, text, key,
                                        self._step, self._progress_factory("text"),
@@ -156,6 +214,9 @@ class MalCryptApi:
             return {"ok": False, "error": str(e)}
 
     def encrypt_file(self, path: str, key: str) -> dict:
+        guard = self._vm_guard()
+        if guard is not None:
+            return guard
         src = Path(path)
         dst = src.with_name(src.name + ".mlb")
 
@@ -168,6 +229,9 @@ class MalCryptApi:
         return self._finish(self._cancel_file, self._wrap(work))
 
     def decrypt_file(self, path: str, key: str) -> dict:
+        guard = self._vm_guard()
+        if guard is not None:
+            return guard
         src = Path(path)
         name = src.name[:-4] if src.name.endswith(".mlb") else src.name + ".out"
         dst = _unique_dst(src.with_name(name))
@@ -181,6 +245,9 @@ class MalCryptApi:
         return self._finish(self._cancel_file, self._wrap(work))
 
     def encrypt_bytes(self, name: str, b64data: str, key: str) -> dict:
+        guard = self._vm_guard()
+        if guard is not None:
+            return guard
         data = base64.b64decode(b64data)
 
         def work():
@@ -193,6 +260,9 @@ class MalCryptApi:
         return self._finish(self._cancel_file, self._wrap(work))
 
     def decrypt_bytes(self, name: str, b64data: str, key: str) -> dict:
+        guard = self._vm_guard()
+        if guard is not None:
+            return guard
         box = base64.b64decode(b64data)
 
         def work():
@@ -216,6 +286,12 @@ class MalCryptApi:
 def run_gui() -> None:
     import webview
     api = MalCryptApi()
+    # UI on the main thread, VM on its own: the window comes up first, the
+    # Malbolge template warms up in the background, and the console states
+    # explicitly what is still loading (1.1.5).
+    print("[malcrypt] initializing VM in the background...")
+    threading.Thread(target=api.init_vm, name="malcrypt-vm",
+                     daemon=True).start()
     ui = Path(__file__).resolve().parent / "ui" / "index.html"
     api.window = webview.create_window(
         f"MalCrypt v{APP_VERSION} // Malbolge Cipher Core",
@@ -225,6 +301,16 @@ def run_gui() -> None:
         min_size=(960, 640),
         background_color="#05070d",
     )
+
+    def on_loaded() -> None:
+        if api.vm_ready():
+            print("[malcrypt] UI loaded - VM ready")
+        else:
+            print("[malcrypt] UI loaded - VM is still loading in the "
+                  "background...")
+            api._push("vmstatus", {"state": "loading"})
+
+    api.window.events.loaded += on_loaded
     webview.start(http_server=True)
 
 

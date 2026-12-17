@@ -4,6 +4,15 @@ English | [Русский](CHANGELOG.ru.md)
 
 All notable changes to MalCrypt are documented here; the order is reverse-chronological, and the version date is the date of the release commit in git.
 
+## [1.1.5] — 2026-12-17
+
+A startup round: the VM initializes on its own thread and reports its status; the crypto, the container format and the file flow are untouched.
+
+- All platforms: **The VM warms up on its own thread.** The 59049-word Malbolge memory template is built in a background thread started the moment the window is created: the interface and the VM no longer share the startup path, and the first encrypt/decrypt no longer pays the lazy load cost.
+- All platforms: **Explicit startup status in the console.** The console now narrates the start — "initializing VM in the background..." right away, an explicit line after the window loads ("UI loaded - VM is still loading in the background..." or "UI loaded - VM ready"), and a final report with the measured initialization time ("VM ready in 0.12s").
+- All platforms: **The in-app Live VM log shows the same status** ("VM initializing in the background…" → "VM ready · 0.12s"), so windowed builds run without a console stay equally transparent.
+- All platforms: **Operations started before initialization completes wait for it** (up to 30 s) and report a clear error if it failed, instead of racing the lazy template build that used to happen on the first operation.
+
 ## [1.1.4] — 2026-12-13
 
 A data-safety round around the file flow; the crypto, the container format and the CLI are untouched.

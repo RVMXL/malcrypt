@@ -181,6 +181,15 @@ class MalCryptEngine:
         self.last_stats: dict = {}
 
     # ------------------------------------------------------------- keystream
+    def warm_up(self) -> None:
+        """Pre-build the 59049-word VM memory template.
+
+        The GUI calls this once from a background thread the moment the
+        window is created (1.1.5): the UI never waits for the VM, and the
+        first encrypt/decrypt no longer pays the lazy load cost.
+        """
+        self._memory()
+
     def _memory(self) -> list[int]:
         if self._template is None:
             self._template = MalbolgeVM.build_memory(self.core_source)

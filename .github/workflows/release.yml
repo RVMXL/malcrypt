@@ -14,18 +14,18 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact: malcrypt-1.1.4-win64.exe
+            artifact: malcrypt-1.1.5-win64.exe
             sep: ';'
             py: '3.12'
             iconargs: '--icon icons/malcrypt.ico'
           - os: ubuntu-latest
-            artifact: malcrypt-1.1.4-linux64
+            artifact: malcrypt-1.1.5-linux64
             sep: ':'
             py: '3.12'
             # PyInstaller ignores --icon on Linux; ship the binary as-is
             iconargs: ''
           - os: macos-latest
-            artifact: malcrypt-1.1.4-macos
+            artifact: malcrypt-1.1.5-macos
             sep: ':'
             py: '3.12'
             iconargs: '--icon icons/malcrypt.icns'
@@ -77,16 +77,16 @@ jobs:
       - name: Flatten artifacts
         run: |
           mkdir -p rel
-          find dist -type f -name 'malcrypt-1.1.4-*' -exec cp {} rel/ \;
+          find dist -type f -name 'malcrypt-1.1.5-*' -exec cp {} rel/ \;
           cd rel
-          sha256sum malcrypt-1.1.4-* > SHA256SUMS.txt
+          sha256sum malcrypt-1.1.5-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Compose release body (English primary)
         run: |
           {
             # absolutize relative doc links: on a release page they would
             # resolve against /releases/tag/... and end in 404
-            sed -E 's|\]\((RELEASE-[0-9][0-9.]*(\.ru)?\.md)\)|](https://github.com/RVMXL/malcrypt/blob/main/docs/\1)|g' docs/RELEASE-1.1.4.md
+            sed -E 's|\]\((RELEASE-[0-9][0-9.]*(\.ru)?\.md)\)|](https://github.com/RVMXL/malcrypt/blob/main/docs/\1)|g' docs/RELEASE-1.1.5.md
             echo ""
             echo '## Checksums'
             echo ''
@@ -94,12 +94,12 @@ jobs:
             cat rel/SHA256SUMS.txt
             echo '```'
             echo ''
-            echo '_Русская версия заметок: [RELEASE-1.1.4.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.1.4.ru.md)_'
+            echo '_Русская версия заметок: [RELEASE-1.1.5.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.1.5.ru.md)_'
           } > body.md
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          name: MalCrypt 1.1.4
+          name: MalCrypt 1.1.5
           body_path: body.md
           files: rel/*
           draft: false

@@ -118,6 +118,7 @@ async function boot() {
   }
   ready = true;
   await loadCore();
+  try { showVmStatus(await callApi('vm_state')); } catch (e) { /* cosmetic */ }
   $('boot').classList.add('hidden');
 }
 
@@ -191,6 +192,18 @@ function pushStats(st) {
     `A ${fmt(st.a ?? 0)} / C ${fmt(st.c ?? 0)} / D ${fmt(st.d ?? 0)} · ` +
     `op ${st.last_op || '—'}`, 'ok');
 }
+/* ---------------- vm init status (1.1.5) ---------------- */
+let vmStatusState = '';
+function showVmStatus(st) {
+  if (!st || st.state === vmStatusState) return;   // dedup boot-query/push races
+  if (st.state === 'loading') vmLog.push(t('vm.bgInit'), 'sys');
+  else if (st.state === 'ready') {
+    const sfx = st.secs != null ? ` · ${st.secs}s` : '';
+    vmLog.push(t('vm.ready') + sfx, 'sys');
+  } else if (st.state === 'error') vmLog.push(t('vm.initErr') + st.error, 'warn');
+  vmStatusState = st.state;
+}
+
 window.addEventListener('mlc', e => {
   const { event, data } = e.detail || {};
   if (event === 'vm' && data) {
@@ -198,6 +211,8 @@ window.addEventListener('mlc', e => {
     $('live-dot').classList.add('on');
     clearTimeout(window._dotT);
     window._dotT = setTimeout(() => $('live-dot').classList.remove('on'), 900);
+  } else if (event === 'vmstatus' && data) {
+    showVmStatus(data);
   } else if (event === 'progress' && data) {
     const which = data.label === 'file' ? 'file' : 'text';
     const tm = timers[which];
