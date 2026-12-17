@@ -8,32 +8,64 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  # Windows: folder layout (onedir) shipped in two editions - installer
+  # (Inno Setup) and portable zip. A single self-extracting EXE unpacked
+  # the whole runtime on every launch and cost ~20 s of startup.
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build deps
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pywebview pyinstaller
+      - name: Build folder bundle (onedir)
+        shell: pwsh
+        run: >
+          pyinstaller --noconfirm --onedir --windowed --name malcrypt
+          --icon icons/malcrypt.ico
+          --add-data "malcrypt/data/cipher_core.mal;malcrypt/data"
+          --add-data "ui;ui"
+          --collect-all webview
+          main.py
+      - name: Smoke-test binary (selftest)
+        shell: pwsh
+        run: .\dist\malcrypt\malcrypt.exe --selftest
+      - name: Package portable edition
+        shell: pwsh
+        run: Compress-Archive -Path dist\malcrypt -DestinationPath dist\malcrypt-1.1.6-win64-portable.zip
+      - name: Package installer edition (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.1.6 tools\installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: malcrypt-1.1.6-win64
+          path: |
+            dist/malcrypt-1.1.6-win64-portable.zip
+            dist/malcrypt-1.1.6-win64-installer.exe
+
+  build-unix:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         include:
-          - os: windows-latest
-            artifact: malcrypt-1.1.5-win64.exe
-            sep: ';'
-            py: '3.12'
-            iconargs: '--icon icons/malcrypt.ico'
           - os: ubuntu-latest
-            artifact: malcrypt-1.1.5-linux64
-            sep: ':'
-            py: '3.12'
-            # PyInstaller ignores --icon on Linux; ship the binary as-is
+            artifact: malcrypt-1.1.6-linux64
             iconargs: ''
           - os: macos-latest
-            artifact: malcrypt-1.1.5-macos
-            sep: ':'
-            py: '3.12'
+            artifact: malcrypt-1.1.6-macos
             iconargs: '--icon icons/malcrypt.icns'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.py }}
+          python-version: '3.12'
       - name: Install build deps
         run: |
           python -m pip install --upgrade pip
@@ -41,33 +73,22 @@ jobs:
       - name: Build binary
         run: >
           pyinstaller --noconfirm --onefile --windowed --name malcrypt
-          --add-data "malcrypt/data/cipher_core.mal${{ matrix.sep }}malcrypt/data"
-          --add-data "ui${{ matrix.sep }}ui"
+          --add-data "malcrypt/data/cipher_core.mal:malcrypt/data"
+          --add-data "ui:ui"
           ${{ matrix.iconargs }}
           --collect-all webview
           main.py
       - name: Smoke-test binary (selftest)
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            ./dist/malcrypt.exe --selftest
-          else
-            ./dist/malcrypt --selftest
-          fi
-      - name: Rename artifact (unix)
-        if: runner.os != 'Windows'
+        run: ./dist/malcrypt --selftest
+      - name: Rename artifact
         run: cp dist/malcrypt dist/${{ matrix.artifact }} && chmod +x dist/${{ matrix.artifact }}
-      - name: Rename artifact (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: Copy-Item dist\malcrypt.exe dist\${{ matrix.artifact }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}
 
   release:
-    needs: build
+    needs: [build-win, build-unix]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,16 +98,16 @@ jobs:
       - name: Flatten artifacts
         run: |
           mkdir -p rel
-          find dist -type f -name 'malcrypt-1.1.5-*' -exec cp {} rel/ \;
+          find dist -type f -name 'malcrypt-1.1.6-*' -exec cp {} rel/ \;
           cd rel
-          sha256sum malcrypt-1.1.5-* > SHA256SUMS.txt
+          sha256sum malcrypt-1.1.6-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Compose release body (English primary)
         run: |
           {
             # absolutize relative doc links: on a release page they would
             # resolve against /releases/tag/... and end in 404
-            sed -E 's|\]\((RELEASE-[0-9][0-9.]*(\.ru)?\.md)\)|](https://github.com/RVMXL/malcrypt/blob/main/docs/\1)|g' docs/RELEASE-1.1.5.md
+            sed -E 's|\]\((RELEASE-[0-9][0-9.]*(\.ru)?\.md)\)|](https://github.com/RVMXL/malcrypt/blob/main/docs/\1)|g' docs/RELEASE-1.1.6.md
             echo ""
             echo '## Checksums'
             echo ''
@@ -94,12 +115,12 @@ jobs:
             cat rel/SHA256SUMS.txt
             echo '```'
             echo ''
-            echo '_Русская версия заметок: [RELEASE-1.1.5.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.1.5.ru.md)_'
+            echo '_Русская версия заметок: [RELEASE-1.1.6.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.1.6.ru.md)_'
           } > body.md
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          name: MalCrypt 1.1.5
+          name: MalCrypt 1.1.6
           body_path: body.md
           files: rel/*
           draft: false

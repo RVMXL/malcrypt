@@ -6,7 +6,6 @@ window.MLC_I18N = {
   en: {
     'boot.loading': 'loading Malbolge VM core…',
     'boot.failed': 'UI bridge is not responding. Restart the app or retry.',
-    'boot.slow': 'Startup may take 10–15 s. If the window briefly shows "not responding", that is normal — please wait.',
     'boot.retry': 'RETRY',
     'app.sub': '// Malbolge cipher core executed inside an embedded VM',
     'app.core': 'SHOW MALBOLGE CORE CODE',
@@ -53,7 +52,6 @@ window.MLC_I18N = {
   ru: {
     'boot.loading': 'загрузка ядра Malbolge VM…',
     'boot.failed': 'Мост UI не отвечает. Перезапустите приложение или нажмите «Повторить».',
-    'boot.slow': 'Запуск может занять 10–15 с. Если окно на несколько секунд покажет «не отвечает» — это нормально, подождите.',
     'boot.retry': 'ПОВТОРИТЬ',
     'app.sub': '// криптоядро на языке Malbolge исполняется в встроенной VM',
     'app.core': 'ПОКАЗАТЬ КОД ЯДРА MALBOLGE',

@@ -4,6 +4,14 @@ English | [Русский](CHANGELOG.ru.md)
 
 All notable changes to MalCrypt are documented here; the order is reverse-chronological, and the version date is the date of the release commit in git.
 
+## [1.1.6] — 2026-12-17
+
+A startup-speed round for Windows; the crypto, the container format and the UI flow are untouched.
+
+- Windows: **Fixed: the app took ~20–22 s to start.** The Windows build was a single self-extracting EXE that unpacked the whole runtime into a temp directory on every launch, and that extraction dominated the startup time. Windows builds now ship as a regular folder layout, so launches skip the extraction.
+- Windows: **Two editions.** An **installer** (Program Files, Start-menu and optional desktop shortcuts, clean uninstall) and a **portable** ZIP (unpack anywhere, run `malcrypt.exe`). Both start in seconds.
+- All platforms: **The boot note "startup may take 10–15 s" is removed** — it described the self-unpacking builds; the boot overlay now shows only the VM initialization status.
+
 ## [1.1.5] — 2026-12-17
 
 A startup round: the VM initializes on its own thread and reports its status; the crypto, the container format and the file flow are untouched.
