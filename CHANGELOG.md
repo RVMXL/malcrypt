@@ -4,6 +4,14 @@ English | [Русский](CHANGELOG.ru.md)
 
 All notable changes to MalCrypt are documented here; the order is reverse-chronological, and the version date is the date of the release commit in git.
 
+## [1.1.7] — 2026-12-17
+
+A startup-reliability round after reports of 1.1.6 installer launches hanging on second and later runs; the crypto, the container format and the UI flow are untouched.
+
+- Windows: **The WebView2 browser data folder moved out of the system temp directory.** It now lives in a per-user writable location (`%LOCALAPPDATA%\MalCrypt\webview`) instead of a per-launch temp folder that permissions or a leftover process could block. In private mode it is wiped on every exit, so each launch starts from a clean browser state — this removes the whole class of hangs caused by an inaccessible or locked browser data folder.
+- All platforms: **Clean exit is enforced.** When the window closes and the GUI loop returns, the process force-exits — no hidden background process can survive the window and interfere with the next launch.
+- All platforms: **Startup log.** `malcrypt.log` in the app data folder (`%LOCALAPPDATA%\MalCrypt` on Windows) records the launch sequence with timestamps — process start, window creation, VM warm-up, UI load, exit or crash — so a hang in a windowed build can now be diagnosed from the file: the last line pinpoints the exact stage it stopped at.
+
 ## [1.1.6] — 2026-12-17
 
 A startup-speed round for Windows; the crypto, the container format and the UI flow are untouched.

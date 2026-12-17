@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import os
 import sys
 import tempfile
 import threading
@@ -22,7 +23,44 @@ from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
 
-APP_VERSION = "1.1.6"
+APP_VERSION = "1.1.7"
+
+
+def _data_dir() -> Path:
+    """Per-user writable app-data dir: %LOCALAPPDATA%\\MalCrypt on Windows,
+    XDG data dir elsewhere. Created on demand."""
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        d = Path(os.environ["LOCALAPPDATA"]) / "MalCrypt"
+    elif os.environ.get("XDG_DATA_HOME"):
+        d = Path(os.environ["XDG_DATA_HOME"]) / "malcrypt"
+    else:
+        d = Path.home() / ".local" / "share" / "malcrypt"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        d = Path(tempfile.gettempdir()) / "malcrypt"
+    return d
+
+
+_LOG_FILE: Path | None = None
+
+
+def _log(msg: str) -> None:
+    """Timestamped startup trace: the only window into a hung windowed run."""
+    global _LOG_FILE
+    if _LOG_FILE is None:
+        _LOG_FILE = _data_dir() / "malcrypt.log"
+    line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+    print(line, flush=True)
+    try:
+        if _LOG_FILE.exists() and _LOG_FILE.stat().st_size > 262144:
+            keep = _LOG_FILE.read_text(encoding="utf-8",
+                                        errors="replace")[-65536:]
+            _LOG_FILE.write_text(keep, encoding="utf-8")
+        with _LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 def _unique_dst(dst: Path) -> Path:
@@ -71,15 +109,18 @@ class MalCryptApi:
     def init_vm(self) -> None:
         """Thread target: pre-build the VM memory template in background."""
         t0 = time.monotonic()
+        _log("vm: warm-up started")
         try:
             self.eng.warm_up()
         except Exception as e:                                # noqa: BLE001
             self._vm_error = f"{type(e).__name__}: {e}"
+            _log(f"vm: FAILED - {self._vm_error}")
             print(f"[malcrypt] VM failed to initialize: {self._vm_error}",
                   file=sys.stderr)
             self._push("vmstatus", {"state": "error", "error": self._vm_error})
         else:
             self._vm_secs = round(time.monotonic() - t0, 2)
+            _log(f"vm: ready in {self._vm_secs}s")
             print(f"[malcrypt] VM ready in {self._vm_secs}s")
             self._push("vmstatus", {"state": "ready", "secs": self._vm_secs})
         finally:
@@ -289,6 +330,7 @@ def run_gui() -> None:
     # UI on the main thread, VM on its own: the window comes up first, the
     # Malbolge template warms up in the background, and the console states
     # explicitly what is still loading (1.1.5).
+    _log("gui: starting - VM warm-up goes to a background thread")
     print("[malcrypt] initializing VM in the background...")
     threading.Thread(target=api.init_vm, name="malcrypt-vm",
                      daemon=True).start()
@@ -301,17 +343,25 @@ def run_gui() -> None:
         min_size=(960, 640),
         background_color="#05070d",
     )
+    _log("gui: window created")
 
     def on_loaded() -> None:
         if api.vm_ready():
+            _log("gui: UI loaded - VM ready")
             print("[malcrypt] UI loaded - VM ready")
         else:
+            _log("gui: UI loaded - VM still loading in the background")
             print("[malcrypt] UI loaded - VM is still loading in the "
                   "background...")
             api._push("vmstatus", {"state": "loading"})
 
     api.window.events.loaded += on_loaded
-    webview.start(http_server=True)
+    # per-user writable, wiped on exit (private mode): the WebView2 data
+    # folder can no longer live in a temp dir a leftover process or
+    # permissions could block (1.1.7)
+    webview.start(http_server=True, private_mode=True,
+                  storage_path=str(_data_dir() / "webview"))
+    _log("gui: loop finished")
 
 
 def run_selftest() -> int:
@@ -359,6 +409,8 @@ def run_cli(args) -> int:
 def main() -> int:
     import multiprocessing
     multiprocessing.freeze_support()   # required for pools in frozen builds
+    _log(f"main: start v{APP_VERSION} "
+         f"(frozen={getattr(sys, 'frozen', False)}, pid={os.getpid()})")
 
     ap = argparse.ArgumentParser(description="MalCrypt - Malbolge cipher")
     ap.add_argument("--cli", dest="mode", choices=["encrypt", "decrypt"],
@@ -393,6 +445,7 @@ def main() -> int:
         # user can find it and pop a native message box instead of dying quiet
         log = Path(tempfile.gettempdir()) / "malcrypt_crash.log"
         tb = traceback.format_exc()
+        _log("main: CRASH\n" + tb)
         try:
             log.write_text(tb, encoding="utf-8")
         except OSError:
@@ -407,7 +460,10 @@ def main() -> int:
         except Exception:                                 # noqa: BLE001
             pass
         return 1
-    return 0
+    # no ghost processes: once the window is gone, exit fully - lingering
+    # .NET/pool baggage must never interfere with the next launch (1.1.7)
+    _log("main: clean exit")
+    os._exit(0)
 
 
 if __name__ == "__main__":
