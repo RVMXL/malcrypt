@@ -14,7 +14,9 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import logging
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -24,7 +26,7 @@ from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
 
-APP_VERSION = "1.1.9"
+APP_VERSION = "1.2.0"
 
 
 def _data_dir() -> Path:
@@ -45,6 +47,9 @@ def _data_dir() -> Path:
 
 _LOG_FILE: Path | None = None
 _LOG_LOCK = threading.Lock()
+
+# cross-thread GUI boot state: attempt counter and wv2 stage flags (1.2.0)
+_gui_state: dict = {}
 
 
 def _log(msg: str) -> None:
@@ -459,28 +464,173 @@ def _harden_bridge() -> None:
     _log("bridge: hardened - bounded evaluate_js, fault-safe release")
 
 
-def run_gui() -> None:
+
+def _use_fresh_profile() -> None:
+    """Give WebView2 a deterministic per-run profile instead of pywebview's
+    created-then-deleted temp folder: the path is known and sweepable, and
+    the recovery attempt simply takes a new one (1.2.0)."""
+    if os.name != "nt":
+        return
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "MalCrypt"
+    d = base / f"webview-profile-{os.getpid()}-{int(time.time())}"
+    d.mkdir(parents=True, exist_ok=True)
     import webview
-    _harden_bridge()
-    _log_runtime_versions(webview)
-    api = MalCryptApi()
-    # UI on the main thread, VM on its own: the window comes up first, the
-    # Malbolge template warms up in the background, and the console states
-    # explicitly what is still loading (1.1.5).
-    _log("gui: starting - VM warm-up goes to a background thread")
-    print("[malcrypt] initializing VM in the background...")
-    threading.Thread(target=api.init_vm, name="malcrypt-vm",
-                     daemon=True).start()
-    ui = Path(__file__).resolve().parent / "ui" / "index.html"
-    api.window = webview.create_window(
-        f"MalCrypt v{APP_VERSION} // Malbolge Cipher Core",
-        str(ui),
-        js_api=api,
-        width=1180, height=780,
-        min_size=(960, 640),
-        background_color="#05070d",
-    )
-    _log("gui: window created")
+    webview._state["storage_path"] = str(d)
+    try:
+        import webview.platforms.winforms as _wf
+        _wf.cache_dir = str(d)
+    except Exception:                                        # noqa: BLE001
+        pass
+    import atexit
+    atexit.register(lambda p=d: shutil.rmtree(p, ignore_errors=True))
+    _log(f"wv2: profile {d}")
+
+
+def _log_pywebview_handler() -> None:
+    """pywebview reports internal failures (env init, injection) only to its
+    own logger: a failed WebView2 environment left a blank window with no
+    trace in our log (1.2.0)."""
+
+    class _Forward(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            try:
+                _log(f"pywebview: {record.getMessage()}")
+            except Exception:                                # noqa: BLE001
+                pass
+
+    logging.getLogger("pywebview").addHandler(_Forward())
+
+
+def _instrument_webview() -> None:
+    """Trace the WebView2 boot stages into malcrypt.log: env creation start,
+    environment ready/failed, navigation start/completed. The failure branch
+    matters most - pywebview silently returns on IsSuccess=False and the app
+    sits on a blank window forever (1.2.0)."""
+    _log_pywebview_handler()
+    if os.name != "nt":
+        return
+    try:
+        from webview.platforms.edgechromium import EdgeChrome
+    except Exception as e:                                   # noqa: BLE001
+        _log(f"wv2: instrumentation skipped ({type(e).__name__}: {e})")
+        return
+
+    orig_init = EdgeChrome.__init__
+    orig_ready = EdgeChrome.on_webview_ready
+    orig_nav_start = EdgeChrome.on_navigation_start
+    orig_nav_done = EdgeChrome.on_navigation_completed
+
+    def init_traced(self, form, window, cache_dir):
+        _log(f"wv2: env creation starting (profile {cache_dir})")
+        return orig_init(self, form, window, cache_dir)
+
+    def ready_traced(self, sender, args):
+        try:
+            if not args.IsSuccess:
+                err = str(args.InitializationException)
+                _log(f"wv2: INIT FAILED - {err}")
+                _gui_state["wv2_failed"] = err
+                return
+        except Exception as e:                               # noqa: BLE001
+            _log(f"wv2: init handler error: {e}")
+        _gui_state["wv2_ready"] = True
+        _log(f"wv2: environment ready after "
+             f"{time.monotonic() - _gui_state.get('wv2_t0', time.monotonic()):.1f}s")
+        return orig_ready(self, sender, args)
+
+    def nav_start_traced(self, sender, args):
+        _log("wv2: navigation started")
+        return orig_nav_start(self, sender, args)
+
+    def nav_done_traced(self, sender, _):
+        _log(f"wv2: navigation completed after "
+             f"{time.monotonic() - _gui_state.get('wv2_t0', time.monotonic()):.1f}s")
+        return orig_nav_done(self, sender, _)
+
+    EdgeChrome.__init__ = init_traced
+    EdgeChrome.on_webview_ready = ready_traced
+    EdgeChrome.on_navigation_start = nav_start_traced
+    EdgeChrome.on_navigation_completed = nav_done_traced
+    _log("wv2: instrumentation active")
+
+
+def _sweep_webview_debris() -> None:
+    """A Task-Manager kill of a wedged window leaves WebView2 browser
+    orphans behind - they hold profile locks and are the prime suspect for
+    the wedges. Sweep them (only OUR children, only dead parents) plus
+    stale profile dirs at startup (1.2.0)."""
+    if os.name != "nt":
+        return
+    killed = _kill_orphaned_webview_children()
+    removed, mb = _remove_stale_profiles()
+    if killed or removed:
+        _log(f"wv2: sweep - killed {killed} orphaned child process(es), "
+             f"removed {removed} stale profile dir(s), freed {mb:.0f} MB")
+    else:
+        _log("wv2: sweep - nothing to clean")
+
+
+def _kill_orphaned_webview_children() -> int:
+    try:
+        import ctypes
+        import subprocess
+        ps = ("Get-CimInstance Win32_Process "
+              "-Filter \"Name='msedgewebview2.exe'\" "
+              "| Select-Object ProcessId,ParentProcessId,CommandLine "
+              "| ConvertTo-Json -Compress")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                             capture_output=True, text=True, timeout=15)
+        if out.returncode != 0 or not out.stdout.strip():
+            return 0
+        data = json.loads(out.stdout)
+        if isinstance(data, dict):
+            data = [data]
+        k32 = ctypes.windll.kernel32
+        killed = 0
+        for p in data:
+            cmdline = p.get("CommandLine") or ""
+            if "--webview-exe-name=malcrypt.exe" not in cmdline:
+                continue                # another app's WebView2 - hands off
+            pid, ppid = int(p["ProcessId"]), int(p["ParentProcessId"])
+            handle = k32.OpenProcess(0x1000, False, ppid)  # QUERY_LIMITED_INFO
+            if handle:
+                k32.CloseHandle(handle)
+                continue                # parent alive - not an orphan
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                           capture_output=True, timeout=15)
+            _log(f"wv2: killed orphaned webview child pid={pid} "
+                 f"(parent {ppid} is gone)")
+            killed += 1
+        return killed
+    except Exception as e:                                   # noqa: BLE001
+        _log(f"wv2: orphan sweep skipped ({type(e).__name__}: {e})")
+        return 0
+
+
+def _remove_stale_profiles() -> tuple[int, float]:
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "MalCrypt"
+    candidates = list(base.glob("webview-profile-*")) if base.is_dir() else []
+    for d in Path(tempfile.gettempdir()).glob("tmp*"):
+        if (d / "EBWebView").is_dir():
+            candidates.append(d)
+    removed, freed, now = 0, 0.0, time.time()
+    for d in candidates:
+        try:
+            if now - d.stat().st_mtime < 86400:
+                continue        # today's - may belong to a running instance
+            size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+            shutil.rmtree(d, ignore_errors=True)
+            if not d.exists():
+                removed += 1
+                freed += size / 1e6
+        except OSError:
+            continue
+    return removed, freed
+
+
+def _bind_window_events(api) -> None:
+    """loaded/shown handlers for the current api.window; called again for
+    the recovery window (1.2.0)."""
 
     def on_loaded() -> None:
         api._ui_loaded.set()
@@ -494,38 +644,114 @@ def run_gui() -> None:
             # no Python->JS push here (1.1.8): boot() polls vm_state and
             # re-polls once after ui_ready; the vmstatus push follows
 
-    api.window.events.loaded += on_loaded
-
     def on_shown() -> None:
         _log("gui: window shown - UI thread pumping")
 
+    api.window.events.loaded += on_loaded
     api.window.events.shown += on_shown
 
+
+def _start_watchdog(api, attempt: int) -> None:
+    """Boot monitor (1.2.0): 1 s resolution. Attempt 1 recovers once - a
+    fresh window with a fresh WebView2 profile - when the environment fails
+    or the boot stalls past 30 s; attempt 2 is only observed."""
+
     def watchdog() -> None:
-        """Boot monitor: every 15 s the log names the stage it is still
-        waiting for, so even a quickly copied log carries the trace
-        (1.1.9)."""
         waited = 0
         while waited < 120:
-            if api._js_ready.wait(15):
+            if api._js_ready.wait(1):
                 return
-            waited += 15
+            if _gui_state.get("attempt") != attempt:
+                return                       # a recovery replaced this run
+            waited += 1
+            if attempt == 1 and _gui_state.get("wv2_failed"):
+                _recover_window(api, attempt)
+                return
+            if attempt == 1 and waited >= 30 and not api._ui_loaded.is_set():
+                _recover_window(api, attempt)
+                return
+            if waited % 15:
+                continue
             if api._ui_loaded.is_set():
                 _log(f"watchdog: JS boot not confirmed after {waited}s - "
                      "bridge return path or JS side stalled")
             else:
                 _log(f"watchdog: page load not fired after {waited}s - "
                      "WebView2 env, navigation or bridge injection stalled")
-        _log("watchdog: still wedged after 120s - see the lines above; "
-             "close the window and check Task Manager for leftover "
-             "malcrypt.exe")
+        if _gui_state.get("attempt") == attempt:
+            _log(f"watchdog: attempt {attempt} still wedged after 120s - "
+                 "close the window and attach malcrypt.log")
 
-    threading.Thread(target=watchdog, name="malcrypt-watchdog",
+    threading.Thread(target=watchdog, name=f"malcrypt-watchdog-{attempt}",
                      daemon=True).start()
-    # default private-mode profile: a unique temp folder per run (1.1.8).
-    # The shared %LOCALAPPDATA% profile of 1.1.7 could be locked by
-    # WebView2 child processes left over from a killed run, stalling
-    # every subsequent launch; a unique folder rules that out entirely.
+
+
+def _recover_window(api, attempt: int) -> None:
+    reason = _gui_state.get("wv2_failed") or "boot stalled past 30s"
+    _gui_state["attempt"] = attempt + 1
+    _log(f"gui: recovering from a stalled boot ({reason}) - recreating the "
+         "window with a fresh WebView2 profile")
+    try:
+        import webview
+        old = api.window
+        api._ui_loaded.clear()
+        api._js_ready.clear()
+        _gui_state.pop("wv2_failed", None)
+        _gui_state.pop("wv2_ready", None)
+        _gui_state["wv2_t0"] = time.monotonic()
+        _use_fresh_profile()
+        ui = Path(__file__).resolve().parent / "ui" / "index.html"
+        api.window = webview.create_window(
+            f"MalCrypt v{APP_VERSION} // Malbolge Cipher Core",
+            str(ui),
+            js_api=api,
+            width=1180, height=780,
+            min_size=(960, 640),
+            background_color="#05070d",
+        )
+        _log("gui: recovery window created")
+        _bind_window_events(api)
+        _start_watchdog(api, attempt + 1)
+        old.destroy()
+    except Exception as e:                                   # noqa: BLE001
+        _gui_state["attempt"] = attempt
+        _log(f"gui: recovery failed ({e}) - the window is left as is; "
+             "close it manually and attach malcrypt.log")
+
+
+
+def run_gui() -> None:
+    import webview
+    _harden_bridge()
+    _instrument_webview()
+    _log_runtime_versions(webview)
+    _sweep_webview_debris()
+    api = MalCryptApi()
+    # UI on the main thread, VM on its own: the window comes up first, the
+    # Malbolge template warms up in the background, and the console states
+    # explicitly what is still loading (1.1.5).
+    _log("gui: starting - VM warm-up goes to a background thread")
+    print("[malcrypt] initializing VM in the background...")
+    threading.Thread(target=api.init_vm, name="malcrypt-vm",
+                     daemon=True).start()
+    ui = Path(__file__).resolve().parent / "ui" / "index.html"
+    _gui_state["attempt"] = 1
+    _gui_state["wv2_t0"] = time.monotonic()
+    _use_fresh_profile()
+    api.window = webview.create_window(
+        f"MalCrypt v{APP_VERSION} // Malbolge Cipher Core",
+        str(ui),
+        js_api=api,
+        width=1180, height=780,
+        min_size=(960, 640),
+        background_color="#05070d",
+    )
+    _log("gui: window created")
+    _bind_window_events(api)
+    _start_watchdog(api, 1)
+    # deterministic per-run profile (1.2.0): webview._state['storage_path']
+    # points at our own folder; init_storage re-runs per create_window and
+    # picks it up, so the recovery window simply gets a new one.
     webview.start(http_server=True)
     _log("gui: loop finished")
 

@@ -37,18 +37,18 @@ jobs:
         run: .\dist\malcrypt\malcrypt.exe --selftest
       - name: Package portable edition
         shell: pwsh
-        run: Compress-Archive -Path dist\malcrypt -DestinationPath dist\malcrypt-1.1.9-win64-portable.zip
+        run: Compress-Archive -Path dist\malcrypt -DestinationPath dist\malcrypt-1.2.0-win64-portable.zip
       - name: Package installer edition (Inno Setup)
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.1.9 tools\installer.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.2.0 tools\installer.iss
       - uses: actions/upload-artifact@v4
         with:
-          name: malcrypt-1.1.9-win64
+          name: malcrypt-1.2.0-win64
           path: |
-            dist/malcrypt-1.1.9-win64-portable.zip
-            dist/malcrypt-1.1.9-win64-installer.exe
+            dist/malcrypt-1.2.0-win64-portable.zip
+            dist/malcrypt-1.2.0-win64-installer.exe
 
   build-unix:
     runs-on: ${{ matrix.os }}
@@ -56,10 +56,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: malcrypt-1.1.9-linux64
+            artifact: malcrypt-1.2.0-linux64
             iconargs: ''
           - os: macos-latest
-            artifact: malcrypt-1.1.9-macos
+            artifact: malcrypt-1.2.0-macos
             iconargs: '--icon icons/malcrypt.icns'
     steps:
       - uses: actions/checkout@v4
@@ -98,16 +98,16 @@ jobs:
       - name: Flatten artifacts
         run: |
           mkdir -p rel
-          find dist -type f -name 'malcrypt-1.1.9-*' -exec cp {} rel/ \;
+          find dist -type f -name 'malcrypt-1.2.0-*' -exec cp {} rel/ \;
           cd rel
-          sha256sum malcrypt-1.1.9-* > SHA256SUMS.txt
+          sha256sum malcrypt-1.2.0-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Compose release body (English primary)
         run: |
           {
             # absolutize relative doc links: on a release page they would
             # resolve against /releases/tag/... and end in 404
-            sed -E 's|\]\((RELEASE-[0-9][0-9.]*(\.ru)?\.md)\)|](https://github.com/RVMXL/malcrypt/blob/main/docs/\1)|g' docs/RELEASE-1.1.9.md
+            sed -E 's|\]\((RELEASE-[0-9][0-9.]*(\.ru)?\.md)\)|](https://github.com/RVMXL/malcrypt/blob/main/docs/\1)|g' docs/RELEASE-1.2.0.md
             echo ""
             echo '## Checksums'
             echo ''
@@ -115,12 +115,12 @@ jobs:
             cat rel/SHA256SUMS.txt
             echo '```'
             echo ''
-            echo '_Русская версия заметок: [RELEASE-1.1.9.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.1.9.ru.md)_'
+            echo '_Русская версия заметок: [RELEASE-1.2.0.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.2.0.ru.md)_'
           } > body.md
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          name: MalCrypt 1.1.9
+          name: MalCrypt 1.2.0
           body_path: body.md
           files: rel/*
           draft: false

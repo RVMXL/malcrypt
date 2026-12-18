@@ -104,3 +104,43 @@ def test_harden_bridge_is_platform_safe():
     import main as m
 
     m._harden_bridge()     # no-op + log on Linux, patch on Windows
+
+
+def test_use_fresh_profile_noop_off_windows():
+    """_use_fresh_profile must quietly no-op where WebView2 does not exist."""
+    import main as m
+
+    m._use_fresh_profile()
+
+
+def test_sweep_debris_noop_off_windows():
+    import main as m
+
+    m._sweep_webview_debris()
+
+
+def test_instrument_webview_noop_off_windows():
+    import main as m
+
+    m._instrument_webview()      # handler attached, EdgeChrome skipped
+
+
+def test_remove_stale_profiles_sweeps_old_dirs(monkeypatch, tmp_path):
+    import os as _os
+    import time as _time
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    base = tmp_path / "MalCrypt"
+    old = base / "webview-profile-old"
+    new = base / "webview-profile-new"
+    old.mkdir(parents=True)
+    new.mkdir(parents=True)
+    past = _time.time() - 2 * 86400
+    _os.utime(old, (past, past))
+
+    import main as m
+
+    removed, _freed = m._remove_stale_profiles()
+    assert removed == 1
+    assert not old.exists()
+    assert new.exists()

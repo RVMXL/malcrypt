@@ -20,6 +20,14 @@ A startup-speed round for Windows; the crypto, the container format and the UI f
 - Windows: **Two editions.** An **installer** (Program Files, Start-menu and optional desktop shortcuts, clean uninstall) and a **portable** ZIP (unpack anywhere, run `malcrypt.exe`). Both start in seconds.
 - All platforms: **The boot note "startup may take 10–15 s" is removed** — it described the self-unpacking builds; the boot overlay now shows only the VM initialization status.
 
+## [1.2.0] — 2026-12-18
+
+The 1.1.9 log pinned the wedge down: the window opens, the UI thread pumps, and evaluate_js is never called — the stall sits in the WebView2 environment/navigation stage, before the bridge even exists. pywebview reports an environment failure only to its internal logger and returns silently, leaving a blank window with no trace. A Task-Manager kill of a wedged window also leaves msedgewebview2.exe orphans behind, which are the prime suspect for poisoning the next launch. The crypto, the container format and the file flow are untouched.
+
+- All platforms: **the WebView2 boot is now fully traced.** Every stage — environment creation start, environment ready or **INIT FAILED (with the exception text)**, navigation start/completed — lands in malcrypt.log with a timestamp, and pywebview's internal logger is forwarded into the same file. A stalled boot now names its stage instead of disappearing.
+- Windows: **the app recovers on its own.** If the environment fails or the boot stalls past 30 s, the window is recreated with a fresh WebView2 profile (one automatic attempt); a Task-Manager kill is no longer the only way out.
+- Windows: **startup sweep.** Orphaned WebView2 browser processes left by killed runs (identified by the --webview-exe-name=malcrypt.exe marker, only with a dead parent) are terminated, and stale profile dirs older than a day are removed. Profiles are now deterministic per-run folders under %LOCALAPPDATA%\MalCrypt instead of pywebview's created-then-deleted temp dirs.
+
 ## [1.1.9] — 2026-12-18
 
 A follow-up to the 1.1.8 startup round, driven by a new log. Three 1.1.8 launches booted cleanly with the new JS boot confirmation working; then two launches wedged at a different stage — the page-load event never fired and the log stayed silent until the watchdog. The remaining wedge lives inside pywebview itself: its evaluate_js blocks a thread forever when a script evaluation faults, and the bridge injection uses it during boot. The crypto, the container format and the file flow are untouched.
