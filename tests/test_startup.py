@@ -1,4 +1,5 @@
-"""v1.1.5 regression tests: background VM init, readiness guard, status."""
+"""Startup regression tests: background VM init, readiness guard,
+status, and the v1.1.8 push gating / readiness ordering."""
 
 import threading
 
@@ -58,3 +59,40 @@ def test_vm_init_error_surfaces():
         api._require_vm()
     r = api.encrypt_text("x", "pw")         # must fail cleanly, not crash
     assert not r["ok"] and "failed to initialize" in r["error"]
+
+
+def test_push_gated_until_ui_ready():
+    """Python->JS pushes must stay silent until JS confirms boot (1.1.8):
+    an early evaluate_js wedges the WinForms UI thread."""
+    api = main_api()
+    calls = []
+
+    class FakeWin:
+        def evaluate_js(self, script):
+            calls.append(script)
+
+    api.window = FakeWin()
+    api._push("vmstatus", {"state": "ready"})
+    assert calls == []                     # gated: boot not confirmed yet
+    api.ui_ready()
+    api._push("vmstatus", {"state": "ready", "secs": 0.03})
+    assert len(calls) == 1 and "vmstatus" in calls[0]
+
+
+def test_vm_done_set_before_push():
+    """The VM-ready event must be set before any status push fires, so a
+    busy UI thread can never make a ready VM look uninitialized."""
+    import main as m
+
+    api = m.MalCryptApi()
+    seen = {}
+    orig_push = api._push
+
+    def spy(event, data):
+        seen["vm_done"] = api._vm_done.is_set()
+        return orig_push(event, data)
+
+    api._push = spy                        # plain attr: instance-level override
+    api.init_vm()
+    assert seen.get("vm_done") is True
+    assert api.vm_ready()

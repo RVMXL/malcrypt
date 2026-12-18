@@ -97,6 +97,17 @@ async function callApi(fnName, ...args) {
   return api[fnName](...args);
 }
 
+/* Every bridge round-trip ends in the WinForms UI thread; a wedged one
+ * used to leave the boot overlay up forever (1.1.8). Each call now gets
+ * a deadline, and boot degrades to the explicit RETRY screen instead. */
+function withTimeout(promise, ms = 10000) {
+  let timer;
+  const timeout = new Promise((_, rej) => {
+    timer = setTimeout(() => rej(new Error('bridge timeout ' + ms + ' ms')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function boot() {
   $('boot').classList.remove('hidden');
   $('boot-retry').classList.add('hidden');
@@ -117,9 +128,16 @@ async function boot() {
     return;                       // stay on overlay; retry re-runs boot()
   }
   ready = true;
-  await loadCore();
-  try { showVmStatus(await callApi('vm_state')); } catch (e) { /* cosmetic */ }
+  // the core listing is fetched lazily on first modal open (1.1.8): boot
+  // must not queue a heavy bridge round-trip while the bridge is young
+  try { showVmStatus(await withTimeout(callApi('vm_state'))); }
+  catch (e) { /* cosmetic */ }
   $('boot').classList.add('hidden');
+  // flips Python->JS pushes on and closes the boot race with init_vm
+  try { await withTimeout(callApi('ui_ready'), 15000); }
+  catch (e) { /* pushes stay off; operations still work */ }
+  try { showVmStatus(await withTimeout(callApi('vm_state'))); }
+  catch (e) { /* cosmetic */ }
 }
 
 /* ---------------- VM activity log ---------------- */
@@ -159,7 +177,11 @@ async function loadCore() {
   }
 }
 
-$('btn-core').addEventListener('click', () => $('modal').classList.remove('hidden'));
+let coreRequested = false;
+$('btn-core').addEventListener('click', () => {
+  $('modal').classList.remove('hidden');
+  if (!coreRequested) { coreRequested = true; loadCore(); }
+});
 $('modal-close').addEventListener('click', () => $('modal').classList.add('hidden'));
 $('modal').addEventListener('click', e => {
   if (e.target === $('modal')) $('modal').classList.add('hidden');

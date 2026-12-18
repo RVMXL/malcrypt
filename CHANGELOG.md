@@ -20,6 +20,19 @@ A startup-speed round for Windows; the crypto, the container format and the UI f
 - Windows: **Two editions.** An **installer** (Program Files, Start-menu and optional desktop shortcuts, clean uninstall) and a **portable** ZIP (unpack anywhere, run `malcrypt.exe`). Both start in seconds.
 - All platforms: **The boot note "startup may take 10–15 s" is removed** — it described the self-unpacking builds; the boot overlay now shows only the VM initialization status.
 
+## [1.1.8] — 2026-12-18
+
+A startup-reliability round driven by a log from a wedged 1.1.7 launch. The bridge between Python and the embedded browser routes every call through the WinForms UI thread, and a round-trip that faults during the fragile boot window can hang that thread forever: the boot overlay never cleared and the log fell silent after "UI loaded". The crypto, the container format and the file flow are untouched.
+
+- All platforms: **Fixed: VM readiness can no longer be delayed by the UI.** The VM-ready event is now set before any status push, so a busy or wedged UI thread can no longer make an initialized VM look uninitialized (visible in 1.1.7 logs as "UI loaded - VM still loading" after "VM ready").
+- All platforms: **Fixed: no Python->JS pushes during boot.** pywebview's evaluate_js blocks until the WinForms UI thread releases it; our boot-time status push raced the bridge injection on that same thread. Pushes are now disabled until JavaScript explicitly confirms the boot finished (ui_ready), and the boot sequence re-polls the VM state once afterwards.
+- All platforms: **Every boot-time bridge call has a deadline.** The JS side wraps the calls in a 10 s timeout: a wedged round-trip now degrades to the explicit "UI bridge is not responding" screen with RETRY instead of an eternal overlay.
+- All platforms: **The core listing loads lazily.** The Malbolge source is fetched on first open of the code modal, removing the heaviest round-trip from the boot path.
+- All platforms: **One-shot boot watchdog.** If the UI does not finish booting within 120 s, the startup log names the stalled stage (WebView2 environment/navigation vs bridge return path vs JS boot) instead of leaving a hang with no trace.
+- All platforms: **The startup log records the pywebview and WebView2 runtime versions** — runtime updates land independently of our releases and were the prime suspect behind "worked yesterday, hangs today".
+- Windows: **The WebView2 profile is unique per run again.** The shared %LOCALAPPDATA% profile of 1.1.7 could be locked by WebView2 child processes left over from a killed run, stalling every subsequent launch the same way; a private-mode temp profile makes cross-run locking impossible.
+- Build: **pywebview is pinned** (>=6.2.1,<6.3) so release binaries stop tracking a moving target.
+
 ## [1.1.5] — 2026-12-17
 
 A startup round: the VM initializes on its own thread and reports its status; the crypto, the container format and the file flow are untouched.

@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pywebview pyinstaller
+          python -m pip install 'pywebview>=6.2.1,<6.3' pyinstaller
       - name: Build folder bundle (onedir)
         shell: pwsh
         run: >
@@ -37,18 +37,18 @@ jobs:
         run: .\dist\malcrypt\malcrypt.exe --selftest
       - name: Package portable edition
         shell: pwsh
-        run: Compress-Archive -Path dist\malcrypt -DestinationPath dist\malcrypt-1.1.7-win64-portable.zip
+        run: Compress-Archive -Path dist\malcrypt -DestinationPath dist\malcrypt-1.1.8-win64-portable.zip
       - name: Package installer edition (Inno Setup)
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.1.7 tools\installer.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.1.8 tools\installer.iss
       - uses: actions/upload-artifact@v4
         with:
-          name: malcrypt-1.1.7-win64
+          name: malcrypt-1.1.8-win64
           path: |
-            dist/malcrypt-1.1.7-win64-portable.zip
-            dist/malcrypt-1.1.7-win64-installer.exe
+            dist/malcrypt-1.1.8-win64-portable.zip
+            dist/malcrypt-1.1.8-win64-installer.exe
 
   build-unix:
     runs-on: ${{ matrix.os }}
@@ -56,10 +56,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: malcrypt-1.1.7-linux64
+            artifact: malcrypt-1.1.8-linux64
             iconargs: ''
           - os: macos-latest
-            artifact: malcrypt-1.1.7-macos
+            artifact: malcrypt-1.1.8-macos
             iconargs: '--icon icons/malcrypt.icns'
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
       - name: Install build deps
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pywebview pyinstaller
+          python -m pip install 'pywebview>=6.2.1,<6.3' pyinstaller
       - name: Build binary
         run: >
           pyinstaller --noconfirm --onefile --windowed --name malcrypt
@@ -98,16 +98,16 @@ jobs:
       - name: Flatten artifacts
         run: |
           mkdir -p rel
-          find dist -type f -name 'malcrypt-1.1.7-*' -exec cp {} rel/ \;
+          find dist -type f -name 'malcrypt-1.1.8-*' -exec cp {} rel/ \;
           cd rel
-          sha256sum malcrypt-1.1.7-* > SHA256SUMS.txt
+          sha256sum malcrypt-1.1.8-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Compose release body (English primary)
         run: |
           {
             # absolutize relative doc links: on a release page they would
             # resolve against /releases/tag/... and end in 404
-            sed -E 's|\]\((RELEASE-[0-9][0-9.]*(\.ru)?\.md)\)|](https://github.com/RVMXL/malcrypt/blob/main/docs/\1)|g' docs/RELEASE-1.1.7.md
+            sed -E 's|\]\((RELEASE-[0-9][0-9.]*(\.ru)?\.md)\)|](https://github.com/RVMXL/malcrypt/blob/main/docs/\1)|g' docs/RELEASE-1.1.8.md
             echo ""
             echo '## Checksums'
             echo ''
@@ -115,12 +115,12 @@ jobs:
             cat rel/SHA256SUMS.txt
             echo '```'
             echo ''
-            echo '_Русская версия заметок: [RELEASE-1.1.7.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.1.7.ru.md)_'
+            echo '_Русская версия заметок: [RELEASE-1.1.8.ru.md](https://github.com/RVMXL/malcrypt/blob/main/docs/RELEASE-1.1.8.ru.md)_'
           } > body.md
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          name: MalCrypt 1.1.7
+          name: MalCrypt 1.1.8
           body_path: body.md
           files: rel/*
           draft: false

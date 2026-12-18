@@ -23,7 +23,7 @@ from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
 
-APP_VERSION = "1.1.7"
+APP_VERSION = "1.1.8"
 
 
 def _data_dir() -> Path:
@@ -43,24 +43,33 @@ def _data_dir() -> Path:
 
 
 _LOG_FILE: Path | None = None
+_LOG_LOCK = threading.Lock()
 
 
 def _log(msg: str) -> None:
-    """Timestamped startup trace: the only window into a hung windowed run."""
+    """Timestamped startup trace: the only window into a hung windowed run.
+
+    One lock for every writing thread (vm warm-up, UI events, watchdog):
+    concurrent appends used to tear lines. Every write is flushed before
+    returning, and logging must never raise into the caller."""
     global _LOG_FILE
-    if _LOG_FILE is None:
-        _LOG_FILE = _data_dir() / "malcrypt.log"
-    line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
-    print(line, flush=True)
-    try:
-        if _LOG_FILE.exists() and _LOG_FILE.stat().st_size > 262144:
-            keep = _LOG_FILE.read_text(encoding="utf-8",
-                                        errors="replace")[-65536:]
-            _LOG_FILE.write_text(keep, encoding="utf-8")
-        with _LOG_FILE.open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except OSError:
-        pass
+    with _LOG_LOCK:
+        if _LOG_FILE is None:
+            _LOG_FILE = _data_dir() / "malcrypt.log"
+        line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+        try:
+            print(line, flush=True)
+        except Exception:                                    # noqa: BLE001
+            pass                       # windowed builds may lack stdout
+        try:
+            if _LOG_FILE.exists() and _LOG_FILE.stat().st_size > 262144:
+                keep = _LOG_FILE.read_text(encoding="utf-8",
+                                            errors="replace")[-65536:]
+                _LOG_FILE.write_text(keep, encoding="utf-8")
+            with _LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:                                    # noqa: BLE001
+            pass                       # logging must never kill the app
 
 
 def _unique_dst(dst: Path) -> Path:
@@ -92,6 +101,12 @@ class MalCryptApi:
         self._vm_done = threading.Event()    # set when init finished (ok/fail)
         self._vm_error: str | None = None
         self._vm_secs = 0.0
+        # Python->JS pushes are gated on _js_ready: pywebview's evaluate_js
+        # blocks on a semaphore released by the WinForms UI thread, and a
+        # push racing the bridge injection can wedge that thread (1.1.8).
+        # JS sets the flag by calling ui_ready() after boot.
+        self._js_ready = threading.Event()
+        self._ui_loaded = threading.Event()
 
     # -------------------------------------------------------- vm readiness
     def vm_ready(self) -> bool:
@@ -106,6 +121,14 @@ class MalCryptApi:
             return {"state": "error", "error": self._vm_error}
         return {"state": "ready", "secs": self._vm_secs}
 
+    def ui_ready(self) -> dict:
+        """Called by JS when the boot sequence finished; from then on
+        Python->JS pushes are allowed (see _push)."""
+        if not self._js_ready.is_set():
+            self._js_ready.set()
+            _log("bridge: ui ready - JS boot complete, pushes enabled")
+        return {"ok": True}
+
     def init_vm(self) -> None:
         """Thread target: pre-build the VM memory template in background."""
         t0 = time.monotonic()
@@ -114,12 +137,17 @@ class MalCryptApi:
             self.eng.warm_up()
         except Exception as e:                                # noqa: BLE001
             self._vm_error = f"{type(e).__name__}: {e}"
+            self._vm_done.set()          # readiness first (1.1.8)
             _log(f"vm: FAILED - {self._vm_error}")
             print(f"[malcrypt] VM failed to initialize: {self._vm_error}",
                   file=sys.stderr)
             self._push("vmstatus", {"state": "error", "error": self._vm_error})
         else:
             self._vm_secs = round(time.monotonic() - t0, 2)
+            # readiness first: it must never depend on a UI-side call
+            # succeeding (1.1.8 - the push used to run before the event
+            # and could stall behind a busy UI thread)
+            self._vm_done.set()
             _log(f"vm: ready in {self._vm_secs}s")
             print(f"[malcrypt] VM ready in {self._vm_secs}s")
             self._push("vmstatus", {"state": "ready", "secs": self._vm_secs})
@@ -146,6 +174,8 @@ class MalCryptApi:
     def _push(self, event: str, data: dict) -> None:
         if self.window is None:
             return
+        if not self._js_ready.is_set():
+            return        # never evaluate_js during the fragile boot window
         try:
             import json
             self.window.evaluate_js(
@@ -324,8 +354,23 @@ class MalCryptApi:
         return {"ok": True, "result": pick["result"]}
 
 
+def _log_runtime_versions(webview) -> None:
+    """Record what actually runs: pywebview releases and WebView2 runtime
+    updates land independently of ours (1.1.8)."""
+    line = f"gui: pywebview {getattr(webview, '__version__', '?')}"
+    if os.name == "nt":
+        try:
+            from Microsoft.Web.WebView2.Core import CoreWebView2Environment
+            wv2 = CoreWebView2Environment.GetAvailableCoreWebView2BrowserVersionString()
+            line += f" / WebView2 runtime {wv2}"
+        except Exception:                                    # noqa: BLE001
+            line += " / WebView2 runtime: n/a"
+    _log(line)
+
+
 def run_gui() -> None:
     import webview
+    _log_runtime_versions(webview)
     api = MalCryptApi()
     # UI on the main thread, VM on its own: the window comes up first, the
     # Malbolge template warms up in the background, and the console states
@@ -346,6 +391,7 @@ def run_gui() -> None:
     _log("gui: window created")
 
     def on_loaded() -> None:
+        api._ui_loaded.set()
         if api.vm_ready():
             _log("gui: UI loaded - VM ready")
             print("[malcrypt] UI loaded - VM ready")
@@ -353,14 +399,30 @@ def run_gui() -> None:
             _log("gui: UI loaded - VM still loading in the background")
             print("[malcrypt] UI loaded - VM is still loading in the "
                   "background...")
-            api._push("vmstatus", {"state": "loading"})
+            # no Python->JS push here (1.1.8): boot() polls vm_state and
+            # re-polls once after ui_ready; the vmstatus push follows
 
     api.window.events.loaded += on_loaded
-    # per-user writable, wiped on exit (private mode): the WebView2 data
-    # folder can no longer live in a temp dir a leftover process or
-    # permissions could block (1.1.7)
-    webview.start(http_server=True, private_mode=True,
-                  storage_path=str(_data_dir() / "webview"))
+
+    def watchdog() -> None:
+        """One-shot boot monitor: if the UI stalls, the log names the
+        stage instead of leaving a hang with no trace (1.1.8)."""
+        if api._js_ready.wait(120):
+            return
+        if api._ui_loaded.is_set():
+            _log("watchdog: JS boot did not complete within 120s after "
+                 "page load - bridge return path or JS side stalled")
+        else:
+            _log("watchdog: page load event never fired within 120s - "
+                 "WebView2 environment or navigation stalled")
+
+    threading.Thread(target=watchdog, name="malcrypt-watchdog",
+                     daemon=True).start()
+    # default private-mode profile: a unique temp folder per run (1.1.8).
+    # The shared %LOCALAPPDATA% profile of 1.1.7 could be locked by
+    # WebView2 child processes left over from a killed run, stalling
+    # every subsequent launch; a unique folder rules that out entirely.
+    webview.start(http_server=True)
     _log("gui: loop finished")
 
 
