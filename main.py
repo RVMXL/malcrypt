@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import os
 import sys
 import tempfile
@@ -23,7 +24,7 @@ from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
 
-APP_VERSION = "1.1.8"
+APP_VERSION = "1.1.9"
 
 
 def _data_dir() -> Path:
@@ -354,22 +355,113 @@ class MalCryptApi:
         return {"ok": True, "result": pick["result"]}
 
 
+def _webview2_runtime_version() -> str:
+    """WebView2 runtime version from the EdgeUpdate registry: the pythonnet
+    probe needs the CLR loaded, which may not be the case this early."""
+    if os.name != "nt":
+        return "n/a"
+    try:
+        import winreg
+    except ImportError:                                      # noqa: F401
+        return "n/a"
+    guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"    # Evergreen WebView2
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for path in (rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{guid}",
+                     rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{guid}"):
+            try:
+                with winreg.OpenKey(root, path) as k:
+                    val = winreg.QueryValueEx(k, "pv")[0]
+                    if val:
+                        return str(val)
+            except OSError:
+                continue
+    return "not found in registry"
+
+
 def _log_runtime_versions(webview) -> None:
     """Record what actually runs: pywebview releases and WebView2 runtime
     updates land independently of ours (1.1.8)."""
-    line = f"gui: pywebview {getattr(webview, '__version__', '?')}"
-    if os.name == "nt":
+    ver = "?"
+    try:
+        from importlib.metadata import version as _mdver
+        ver = _mdver("pywebview")
+    except Exception:                                        # noqa: BLE001
         try:
-            from Microsoft.Web.WebView2.Core import CoreWebView2Environment
-            wv2 = CoreWebView2Environment.GetAvailableCoreWebView2BrowserVersionString()
-            line += f" / WebView2 runtime {wv2}"
+            from webview import _version
+            ver = _version.__version__
         except Exception:                                    # noqa: BLE001
-            line += " / WebView2 runtime: n/a"
+            pass
+    line = f"gui: pywebview {ver}"
+    if os.name == "nt":
+        line += f" / WebView2 runtime {_webview2_runtime_version()}"
     _log(line)
+
+
+def _harden_bridge() -> None:
+    """Close the two pywebview hang holes (6.2.1, pinned): a faulted
+    ExecuteScriptAsync never released the result semaphore, and the acquire
+    had no timeout - one lost continuation wedged the calling thread (and
+    with it the whole boot) forever. Bounded waits and fault-safe release
+    turn both into recoverable degradations (1.1.9)."""
+    try:
+        from webview.platforms.edgechromium import EdgeChrome
+        from System import Action, Func, Object, String
+        from System.Threading.Tasks import Task
+    except Exception as e:                                   # noqa: BLE001
+        _log(f"bridge: hardening skipped ({type(e).__name__}: {e})")
+        return
+
+    def patched_evaluate_js(self, script: str, parse_json: bool = True):
+        """Copy of EdgeChrome.evaluate_js 6.2.1: fault-safe release,
+        bounded wait."""
+        result = None
+        semaphore = threading.Semaphore(0)
+
+        def _callback(res) -> None:
+            nonlocal result
+            if parse_json and res is not None:
+                try:
+                    result = json.loads(res)
+                except Exception:                            # noqa: BLE001
+                    result = res
+            else:
+                result = res
+            semaphore.release()
+
+        def _continuation(task) -> None:
+            try:
+                _callback(json.loads(task.Result))
+            except Exception as e:                           # noqa: BLE001
+                # a faulted task (JS error, dead renderer) used to leave
+                # the caller blocked forever
+                _log(f"bridge: evaluate_js faulted, caller released: "
+                     f"{type(e).__name__}")
+                semaphore.release()
+
+        try:
+            self.webview.Invoke(
+                Func[Object](
+                    lambda: self.webview.ExecuteScriptAsync(script).ContinueWith(
+                        Action[Task[String]](_continuation),
+                        self.syncContextTaskScheduler,
+                    )
+                )
+            )
+            if not semaphore.acquire(timeout=20.0):
+                _log("bridge: evaluate_js got no result in 20s - caller "
+                     "released (webview may be wedged)")
+        except Exception as e:                               # noqa: BLE001
+            _log(f"bridge: evaluate_js invoke failed: {e}")
+            semaphore.release()
+        return result
+
+    EdgeChrome.evaluate_js = patched_evaluate_js
+    _log("bridge: hardened - bounded evaluate_js, fault-safe release")
 
 
 def run_gui() -> None:
     import webview
+    _harden_bridge()
     _log_runtime_versions(webview)
     api = MalCryptApi()
     # UI on the main thread, VM on its own: the window comes up first, the
@@ -404,17 +496,29 @@ def run_gui() -> None:
 
     api.window.events.loaded += on_loaded
 
+    def on_shown() -> None:
+        _log("gui: window shown - UI thread pumping")
+
+    api.window.events.shown += on_shown
+
     def watchdog() -> None:
-        """One-shot boot monitor: if the UI stalls, the log names the
-        stage instead of leaving a hang with no trace (1.1.8)."""
-        if api._js_ready.wait(120):
-            return
-        if api._ui_loaded.is_set():
-            _log("watchdog: JS boot did not complete within 120s after "
-                 "page load - bridge return path or JS side stalled")
-        else:
-            _log("watchdog: page load event never fired within 120s - "
-                 "WebView2 environment or navigation stalled")
+        """Boot monitor: every 15 s the log names the stage it is still
+        waiting for, so even a quickly copied log carries the trace
+        (1.1.9)."""
+        waited = 0
+        while waited < 120:
+            if api._js_ready.wait(15):
+                return
+            waited += 15
+            if api._ui_loaded.is_set():
+                _log(f"watchdog: JS boot not confirmed after {waited}s - "
+                     "bridge return path or JS side stalled")
+            else:
+                _log(f"watchdog: page load not fired after {waited}s - "
+                     "WebView2 env, navigation or bridge injection stalled")
+        _log("watchdog: still wedged after 120s - see the lines above; "
+             "close the window and check Task Manager for leftover "
+             "malcrypt.exe")
 
     threading.Thread(target=watchdog, name="malcrypt-watchdog",
                      daemon=True).start()

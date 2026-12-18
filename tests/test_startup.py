@@ -96,3 +96,11 @@ def test_vm_done_set_before_push():
     api.init_vm()
     assert seen.get("vm_done") is True
     assert api.vm_ready()
+
+
+def test_harden_bridge_is_platform_safe():
+    """_harden_bridge must never raise, with or without the .NET bridge:
+    on non-Windows runs it simply logs 'hardening skipped' (1.1.9)."""
+    import main as m
+
+    m._harden_bridge()     # no-op + log on Linux, patch on Windows

@@ -20,6 +20,15 @@ A startup-speed round for Windows; the crypto, the container format and the UI f
 - Windows: **Two editions.** An **installer** (Program Files, Start-menu and optional desktop shortcuts, clean uninstall) and a **portable** ZIP (unpack anywhere, run `malcrypt.exe`). Both start in seconds.
 - All platforms: **The boot note "startup may take 10–15 s" is removed** — it described the self-unpacking builds; the boot overlay now shows only the VM initialization status.
 
+## [1.1.9] — 2026-12-18
+
+A follow-up to the 1.1.8 startup round, driven by a new log. Three 1.1.8 launches booted cleanly with the new JS boot confirmation working; then two launches wedged at a different stage — the page-load event never fired and the log stayed silent until the watchdog. The remaining wedge lives inside pywebview itself: its evaluate_js blocks a thread forever when a script evaluation faults, and the bridge injection uses it during boot. The crypto, the container format and the file flow are untouched.
+
+- All platforms: **pywebview's evaluate_js is now fault-safe and bounded.** MalCrypt replaces it (pywebview is pinned, so the copy matches) with a version that releases the caller when an evaluation faults and waits at most 20 s instead of forever: one lost continuation can no longer wedge a thread — or the whole boot — permanently. Every fault lands in malcrypt.log.
+- All platforms: **RETRY reboots the page, not just the boot loop.** The button now reloads the UI, forcing a fresh bridge-injection attempt; re-running boot() against a dead bridge could never recover.
+- All platforms: **The boot watchdog reports every 15 s** and names the exact stage it is still waiting for (window shown → page loaded → JS boot confirmed); the window-shown event is logged too, so a copied log always carries a trace.
+- All platforms: **The startup log reports the real pywebview version and the installed WebView2 runtime version** — read from the EdgeUpdate registry, because the 1.1.8 pythonnet probe returned "n/a".
+
 ## [1.1.8] — 2026-12-18
 
 A startup-reliability round driven by a log from a wedged 1.1.7 launch. The bridge between Python and the embedded browser routes every call through the WinForms UI thread, and a round-trip that faults during the fragile boot window can hang that thread forever: the boot overlay never cleared and the log fell silent after "UI loaded". The crypto, the container format and the file flow are untouched.

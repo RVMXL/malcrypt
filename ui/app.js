@@ -404,7 +404,8 @@ dz.addEventListener('drop', async e => {
 });
 
 /* ---------------- boot ---------------- */
-$('boot-retry').addEventListener('click', boot);
+$('boot-retry').addEventListener('click',
+  () => window.location.reload());   // fresh navigation: re-injects the bridge (1.1.9)
 window.addEventListener('pywebviewready', boot);
 if (window.pywebview && window.pywebview.api) boot();
 else setTimeout(() => {                       // event may have fired pre-script
