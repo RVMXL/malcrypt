@@ -20,6 +20,14 @@ A startup-speed round for Windows; the crypto, the container format and the UI f
 - Windows: **Two editions.** An **installer** (Program Files, Start-menu and optional desktop shortcuts, clean uninstall) and a **portable** ZIP (unpack anywhere, run `malcrypt.exe`). Both start in seconds.
 - All platforms: **The boot note "startup may take 10–15 s" is removed** — it described the self-unpacking builds; the boot overlay now shows only the VM initialization status.
 
+## [1.2.1] — 2026-12-18
+
+Root cause found — and it was ours. The 1.2.0 instrumentation paid for itself: every boot ran an attribute storm right after navigation, and the wedged runs showed it starting exactly 20 seconds late. The storm was pywebview's inject_pywebview walking dir() of the js_api object and recursing into every non-callable attribute — and our MalCryptApi carried public `window` and `eng` attributes, so the walk descended into the whole pywebview/WinForms/WebView2 graph: hundreds of thousands of marshaled attribute reads, RecursionError floods (`Bounds.Empty.Empty.Empty…`, `DialogResult.Abort.Abort…`), UI-thread COM exceptions, boots taking 0.5–20 s, and in the worst case a full wedge with the watchdog starved along with it. The crypto, the container format and the file flow are untouched.
+
+- All platforms: **the js_api surface is closed.** The window reference is private (`_window`), and MalCryptApi defines `__dir__` exposing only the API methods — the pywebview enumeration now finishes in milliseconds, deterministically, on every machine.
+- All platforms: forwarded pywebview log records are truncated to 2 KB, so a pathological chain can no longer bloat malcrypt.log.
+- Honesty note: the 1.2.0 orphan sweep killed 0 processes on the affected machine — the orphan theory was wrong (the user had already checked msedgewebview2.exe themselves). The sweep stays as cheap hygiene; the deterministic profiles and the boot instrumentation stay exactly as valuable as 1.2.0 proved them to be.
+
 ## [1.2.0] — 2026-12-18
 
 The 1.1.9 log pinned the wedge down: the window opens, the UI thread pumps, and evaluate_js is never called — the stall sits in the WebView2 environment/navigation stage, before the bridge even exists. pywebview reports an environment failure only to its internal logger and returns silently, leaving a blank window with no trace. A Task-Manager kill of a wedged window also leaves msedgewebview2.exe orphans behind, which are the prime suspect for poisoning the next launch. The crypto, the container format and the file flow are untouched.

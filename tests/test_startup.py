@@ -71,7 +71,7 @@ def test_push_gated_until_ui_ready():
         def evaluate_js(self, script):
             calls.append(script)
 
-    api.window = FakeWin()
+    api._window = FakeWin()
     api._push("vmstatus", {"state": "ready"})
     assert calls == []                     # gated: boot not confirmed yet
     api.ui_ready()
@@ -144,3 +144,46 @@ def test_remove_stale_profiles_sweeps_old_dirs(monkeypatch, tmp_path):
     assert removed == 1
     assert not old.exists()
     assert new.exists()
+
+
+def test_js_api_dir_is_closed_surface():
+    """pywebview's inject_pywebview walks dir() of the js_api object and
+    recurses into every non-callable attribute: public `window`/`eng`
+    pulled in the whole WinForms/WebView2 graph - the 1.2.0 attribute
+    storms and 0.5-20 s boot stalls. The surface must stay closed."""
+    import main as m
+
+    api = m.MalCryptApi()
+    names = dir(api)
+    assert "window" not in names
+    assert "eng" not in names
+    assert not any(n.startswith("_") for n in names)   # closed surface
+    callables = [n for n in names if callable(getattr(api, n))]
+    assert len(callables) >= 5                         # JS API intact
+
+
+def test_pywebview_style_walk_terminates_cleanly():
+    """Mirror pywebview's get_functions walk over the js_api: it must stay
+    flat (no descent into foreign object graphs)."""
+    import inspect
+    import main as m
+
+    api = m.MalCryptApi()
+    seen = []
+
+    def walk(obj, base=""):
+        for name in dir(obj):
+            if name.startswith("_"):
+                continue
+            full = f"{base}.{name}" if base else name
+            attr = getattr(obj, name)
+            seen.append(full)
+            if inspect.isclass(attr) or (
+                isinstance(attr, object) and not callable(attr)
+                and hasattr(attr, "__module__")
+            ):
+                walk(attr, full)
+
+    walk(api)
+    assert len(seen) <= 60
+    assert all("." not in s for s in seen)             # no descent at all

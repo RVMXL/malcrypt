@@ -26,7 +26,7 @@ from pathlib import Path
 
 from malcrypt.cipher_engine import BLOCK, CipherError, MalCryptEngine
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 
 
 def _data_dir() -> Path:
@@ -96,7 +96,7 @@ class MalCryptApi:
 
     def __init__(self):
         self.eng = MalCryptEngine()
-        self.window = None
+        self._window = None
         # one event per tab: STOP on the text tab must never kill a file
         # operation running in parallel on the files tab (and vice versa)
         self._cancel_text = threading.Event()
@@ -113,6 +113,20 @@ class MalCryptApi:
         # JS sets the flag by calling ui_ready() after boot.
         self._js_ready = threading.Event()
         self._ui_loaded = threading.Event()
+
+    def __dir__(self):
+        # pywebview's inject_pywebview walks dir() of the js_api object and
+        # recurses into EVERY non-callable attribute: public `window` and
+        # `eng` made it descend into the whole pywebview/WinForms/WebView2
+        # graph - the attribute storms and 0.5-20 s boot stalls of 1.2.0
+        # (root cause, 1.2.1). Expose only the API surface: public methods.
+        out = []
+        for n in dir(type(self)):
+            if n.startswith("_"):
+                continue
+            if callable(getattr(type(self), n)):
+                out.append(n)
+        return out
 
     # -------------------------------------------------------- vm readiness
     def vm_ready(self) -> bool:
@@ -178,13 +192,13 @@ class MalCryptApi:
 
     # ------------------------------------------------------------- plumbing
     def _push(self, event: str, data: dict) -> None:
-        if self.window is None:
+        if self._window is None:
             return
         if not self._js_ready.is_set():
             return        # never evaluate_js during the fragile boot window
         try:
             import json
-            self.window.evaluate_js(
+            self._window.evaluate_js(
                 "window.dispatchEvent(new CustomEvent('mlc',"
                 f"{json.dumps({'detail': {'event': event, 'data': data}})}))"
             )
@@ -271,7 +285,7 @@ class MalCryptApi:
     def pick_open(self) -> dict:
         try:
             import webview
-            files = self.window.create_file_dialog(
+            files = self._window.create_file_dialog(
                 webview.OPEN_DIALOG, allow_multiple=False)
             if not files:
                 return {"ok": False, "error": "cancelled"}
@@ -282,7 +296,7 @@ class MalCryptApi:
     def pick_save(self, default_name: str) -> dict:
         try:
             import webview
-            files = self.window.create_file_dialog(
+            files = self._window.create_file_dialog(
                 webview.SAVE_DIALOG, save_filename=default_name)
             if not files:
                 return {"ok": False, "error": "cancelled"}
@@ -494,7 +508,8 @@ def _log_pywebview_handler() -> None:
     class _Forward(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
             try:
-                _log(f"pywebview: {record.getMessage()}")
+                msg = f"pywebview: {record.getMessage()}"
+                _log(msg[:2000])
             except Exception:                                # noqa: BLE001
                 pass
 
@@ -629,7 +644,7 @@ def _remove_stale_profiles() -> tuple[int, float]:
 
 
 def _bind_window_events(api) -> None:
-    """loaded/shown handlers for the current api.window; called again for
+    """loaded/shown handlers for the current api._window; called again for
     the recovery window (1.2.0)."""
 
     def on_loaded() -> None:
@@ -647,8 +662,8 @@ def _bind_window_events(api) -> None:
     def on_shown() -> None:
         _log("gui: window shown - UI thread pumping")
 
-    api.window.events.loaded += on_loaded
-    api.window.events.shown += on_shown
+    api._window.events.loaded += on_loaded
+    api._window.events.shown += on_shown
 
 
 def _start_watchdog(api, attempt: int) -> None:
@@ -693,7 +708,7 @@ def _recover_window(api, attempt: int) -> None:
          "window with a fresh WebView2 profile")
     try:
         import webview
-        old = api.window
+        old = api._window
         api._ui_loaded.clear()
         api._js_ready.clear()
         _gui_state.pop("wv2_failed", None)
@@ -701,7 +716,7 @@ def _recover_window(api, attempt: int) -> None:
         _gui_state["wv2_t0"] = time.monotonic()
         _use_fresh_profile()
         ui = Path(__file__).resolve().parent / "ui" / "index.html"
-        api.window = webview.create_window(
+        api._window = webview.create_window(
             f"MalCrypt v{APP_VERSION} // Malbolge Cipher Core",
             str(ui),
             js_api=api,
@@ -738,7 +753,7 @@ def run_gui() -> None:
     _gui_state["attempt"] = 1
     _gui_state["wv2_t0"] = time.monotonic()
     _use_fresh_profile()
-    api.window = webview.create_window(
+    api._window = webview.create_window(
         f"MalCrypt v{APP_VERSION} // Malbolge Cipher Core",
         str(ui),
         js_api=api,
